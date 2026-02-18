@@ -6,8 +6,6 @@
            https://maven.apache.org/xsd/maven-4.0.0.xsd">
 
     <modelVersion>4.0.0</modelVersion>
-
-    <!-- Parent solo per dependency management e Java version -->
     <parent>
         <groupId>com.triagemate</groupId>
         <artifactId>triagemate</artifactId>
@@ -28,6 +26,18 @@
     </properties>
 
     <dependencies>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+            <scope>test</scope>
+        </dependency>
 
         <!-- JSON serialization annotations (no runtime coupling) -->
         <dependency>
