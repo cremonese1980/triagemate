@@ -7,6 +7,7 @@ import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionResult;
 import com.triagemate.triage.control.routing.DecisionOutcomePublisher;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
@@ -16,6 +17,8 @@ import java.util.Map;
 import java.util.UUID;
 
 @Component
+@Deprecated(forRemoval = true)
+@Profile("legacy-kafka-publisher")
 public class KafkaDecisionOutcomePublisher implements DecisionOutcomePublisher {
 
     private static final String DECISION_EVENT_TYPE = "triagemate.triage.decision-made";
