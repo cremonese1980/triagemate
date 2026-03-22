@@ -184,10 +184,11 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
                 ? "free-form domain label (not restricted)"
                 : "one of: " + String.join(", ", allowed);
 
+        String deterministicClassification = resolveDeterministicClassification(deterministicResult);
         String historicalContext = retrieveHistoricalContext(deterministicResult);
 
         Map<String, String> variables = new HashMap<>();
-        variables.put("classification", deterministicResult.outcome().name());
+        variables.put("classification", deterministicClassification);
         variables.put("outcome", deterministicResult.outcome().name());
         variables.put("reason", deterministicResult.reason() != null ? deterministicResult.reason() : "");
         variables.put("eventType", context.eventType() != null ? context.eventType() : "");
@@ -212,9 +213,7 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
                     ? policyFamilyProvider.currentFamily()
                     : null;
 
-            String classification = deterministicResult.reason() != null
-                    ? deterministicResult.reason()
-                    : "";
+            String query = buildHistoricalQuery(deterministicResult);
 
             RetrievalFilters filters = new RetrievalFilters(
                     List.of(),
@@ -224,12 +223,34 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
             );
 
             List<DecisionExplanationContext> similar =
-                    memoryService.findSimilarDecisions(classification, retrieval.topK(), filters);
+                    memoryService.findSimilarDecisions(query, retrieval.topK(), filters);
 
             return contextFormatter.format(similar);
         } catch (Exception e) {
             log.warn("Historical context retrieval failed, proceeding without context", e);
             return "";
         }
+    }
+
+    private String buildHistoricalQuery(DecisionResult deterministicResult) {
+        String classification = resolveDeterministicClassification(deterministicResult);
+        String reason = deterministicResult.humanReadableReason() != null
+                ? deterministicResult.humanReadableReason()
+                : deterministicResult.reason();
+
+        if (reason == null || reason.isBlank()) {
+            return classification;
+        }
+        return "classification: " + classification + "\nreason: " + reason;
+    }
+
+    private String resolveDeterministicClassification(DecisionResult deterministicResult) {
+        if (deterministicResult.reasonCode() != null) {
+            return deterministicResult.reasonCode().name();
+        }
+        if (deterministicResult.reason() != null && !deterministicResult.reason().isBlank()) {
+            return deterministicResult.reason();
+        }
+        return deterministicResult.outcome().name();
     }
 }
