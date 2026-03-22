@@ -1,5 +1,15 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.adapter.AiResponseParser;
+import com.triagemate.triage.control.ai.adapter.PromptSanitizer;
+import com.triagemate.triage.control.ai.adapter.PromptTemplateService;
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+import com.triagemate.triage.control.ai.resilience.AiExecutorConfig;
+import com.triagemate.triage.control.ai.resilience.AiResilienceConfig;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -65,8 +75,9 @@ class AiWiringIT {
         assertThat(ctx.getBean(PromptSanitizer.class)).isNotNull();
         assertThat(ctx.getBean(AiResponseParser.class)).isNotNull();
 
-        // Advisor and orchestrator beans from AiAdvisoryConfig
+        // Advisor, executor, and orchestrator beans from AiAdvisoryConfig
         assertThat(ctx.getBean(AiDecisionAdvisor.class)).isNotNull();
+        assertThat(ctx.getBean(AiAdvisoryExecutor.class)).isNotNull();
         assertThat(ctx.getBean(AiAdvisedDecisionService.class)).isNotNull();
     }
 

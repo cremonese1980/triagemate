@@ -1,10 +1,13 @@
 package com.triagemate.triage.control.rag;
 
+import com.triagemate.triage.control.ai.HistoricalContextFormatter;
 import com.triagemate.triage.control.policy.PolicyFamilyProvider;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,6 +16,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @ConditionalOnProperty(name = "triagemate.rag.enabled", havingValue = "true")
 @EnableConfigurationProperties(RagProperties.class)
 public class RagConfig {
+
+    @Bean
+    public HistoricalContextFormatter historicalContextFormatter() {
+        return new HistoricalContextFormatter();
+    }
 
     @Bean
     public ContentHasher contentHasher() {
@@ -29,10 +37,12 @@ public class RagConfig {
             DecisionExplanationRepository repository,
             PolicyFamilyProvider policyFamilyProvider,
             ContentHasher contentHasher,
-            RagProperties properties
+            RagProperties properties,
+            ObjectProvider<ApplicationEventPublisher> eventPublisherProvider
     ) {
         return new ExplanationCurationService(
-                repository, policyFamilyProvider, contentHasher, properties.defaultQualityScore()
+                repository, policyFamilyProvider, contentHasher,
+                properties.defaultQualityScore(), eventPublisherProvider.getIfAvailable()
         );
     }
 
@@ -88,5 +98,26 @@ public class RagConfig {
             DecisionEmbeddingRepository embeddingRepository
     ) {
         return new EmbeddingReindexService(embeddingService, textPreparer, explanationRepository, embeddingRepository);
+    }
+
+    @Bean
+    public EmbeddingCacheEvictionService embeddingCacheEvictionService(
+            JdbcTemplate jdbcTemplate,
+            RagProperties properties
+    ) {
+        return new EmbeddingCacheEvictionService(jdbcTemplate, properties.cache().maxEntries());
+    }
+
+    @Bean
+    @ConditionalOnBean(CachedEmbeddingService.class)
+    @ConditionalOnProperty(name = "triagemate.rag.auto-embed.enabled", havingValue = "true")
+    public EmbeddingGenerationListener embeddingGenerationListener(
+            DecisionExplanationRepository explanationRepository,
+            DecisionEmbeddingRepository embeddingRepository,
+            CachedEmbeddingService embeddingService,
+            EmbeddingTextPreparer textPreparer
+    ) {
+        return new EmbeddingGenerationListener(
+                explanationRepository, embeddingRepository, embeddingService, textPreparer);
     }
 }

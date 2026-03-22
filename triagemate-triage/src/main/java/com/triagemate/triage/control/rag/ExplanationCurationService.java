@@ -7,6 +7,8 @@ import com.triagemate.triage.control.policy.PolicyFamilyProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.context.ApplicationEventPublisher;
+
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +28,21 @@ public class ExplanationCurationService {
     private final PolicyFamilyProvider policyFamilyProvider;
     private final ContentHasher contentHasher;
     private final double defaultQualityScore;
+    private final ApplicationEventPublisher eventPublisher;
+
+    public ExplanationCurationService(
+            DecisionExplanationRepository repository,
+            PolicyFamilyProvider policyFamilyProvider,
+            ContentHasher contentHasher,
+            double defaultQualityScore,
+            ApplicationEventPublisher eventPublisher
+    ) {
+        this.repository = repository;
+        this.policyFamilyProvider = policyFamilyProvider;
+        this.contentHasher = contentHasher;
+        this.defaultQualityScore = defaultQualityScore;
+        this.eventPublisher = eventPublisher;
+    }
 
     public ExplanationCurationService(
             DecisionExplanationRepository repository,
@@ -33,10 +50,7 @@ public class ExplanationCurationService {
             ContentHasher contentHasher,
             double defaultQualityScore
     ) {
-        this.repository = repository;
-        this.policyFamilyProvider = policyFamilyProvider;
-        this.contentHasher = contentHasher;
-        this.defaultQualityScore = defaultQualityScore;
+        this(repository, policyFamilyProvider, contentHasher, defaultQualityScore, null);
     }
 
     public void curateFromDecision(DecisionResult result, DecisionContext<?> context) {
@@ -79,6 +93,10 @@ public class ExplanationCurationService {
         }
         log.info("Decision explanation curated id={} decisionId={} classification={}",
                 id, decisionId, classification);
+
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new ExplanationCuratedEvent(id));
+        }
     }
 
     boolean isCuratable(DecisionResult result) {

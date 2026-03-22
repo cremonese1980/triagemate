@@ -1,4 +1,4 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.resilience;
 
 /**
  * Permanent AI error — no retry.

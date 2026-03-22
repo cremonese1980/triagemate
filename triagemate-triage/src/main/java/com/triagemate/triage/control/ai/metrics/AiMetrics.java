@@ -1,4 +1,4 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.metrics;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.micrometer.core.instrument.Counter;

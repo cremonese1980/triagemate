@@ -1,4 +1,4 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.adapter;
 
 import org.springframework.stereotype.Component;
 

@@ -1,5 +1,8 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.adapter.AiResponseParser;
+import com.triagemate.triage.control.ai.adapter.AiResponseParseException;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

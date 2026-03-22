@@ -1,4 +1,7 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.audit;
+
+import com.triagemate.triage.control.ai.AiDecisionAdvice;
+import com.triagemate.triage.control.ai.ValidatedAdvice;
 
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionResult;
@@ -28,7 +31,7 @@ public class AiAuditService {
     }
 
     // Test-friendly constructor (no metrics)
-    protected AiAuditService(AiAuditRepository repository) {
+    public AiAuditService(AiAuditRepository repository) {
         this.repository = repository;
         this.persistenceFailures = null;
     }

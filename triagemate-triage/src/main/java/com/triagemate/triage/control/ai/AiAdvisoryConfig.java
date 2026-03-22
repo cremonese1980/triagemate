@@ -1,5 +1,14 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.adapter.AiResponseParser;
+import com.triagemate.triage.control.ai.adapter.PromptSanitizer;
+import com.triagemate.triage.control.ai.adapter.PromptTemplateService;
+import com.triagemate.triage.control.ai.adapter.SpringAiDecisionAdvisor;
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+
 import com.triagemate.triage.control.decision.DecisionService;
 import com.triagemate.triage.control.policy.PolicyFamilyProvider;
 import com.triagemate.triage.control.rag.DecisionMemoryService;
@@ -35,37 +44,47 @@ public class AiAdvisoryConfig {
             AiAdvisoryProperties properties,
             ObjectProvider<DecisionMemoryService> memoryServiceProvider,
             ObjectProvider<PolicyFamilyProvider> policyFamilyProvider,
-            ObjectProvider<RagProperties> ragPropertiesProvider
+            ObjectProvider<RagProperties> ragPropertiesProvider,
+            ObjectProvider<HistoricalContextFormatter> contextFormatterProvider
     ) {
         return new SpringAiDecisionAdvisor(
                 aiChatClient, promptTemplateService, responseParser,
                 promptSanitizer, properties,
                 memoryServiceProvider.getIfAvailable(),
                 policyFamilyProvider.getIfAvailable(),
-                ragPropertiesProvider.getIfAvailable()
+                ragPropertiesProvider.getIfAvailable(),
+                contextFormatterProvider.getIfAvailable()
         );
+    }
+
+    @Bean
+    public AiAdvisoryExecutor aiAdvisoryExecutor(
+            AiDecisionAdvisor advisor,
+            AiMetrics metrics,
+            CircuitBreaker aiCircuitBreaker,
+            Retry aiRetry,
+            @Qualifier("aiExecutor") Executor executor
+    ) {
+        return new AiAdvisoryExecutor(advisor, metrics, aiCircuitBreaker, aiRetry, executor);
     }
 
     @Bean
     @Primary
     public DecisionService aiAdvisedDecisionService(
             @Qualifier("deterministicDecisionService") DecisionService decisionService,
-            AiDecisionAdvisor aiDecisionAdvisor,
+            AiAdvisoryExecutor advisoryExecutor,
             AiAdviceValidator adviceValidator,
             AiAuditService auditService,
             AiCostTracker costTracker,
             AiMetrics metrics,
             CircuitBreaker aiCircuitBreaker,
-            Retry aiRetry,
-            @Qualifier("aiExecutor") Executor aiExecutor,
             AiAdvisoryProperties properties
     ) {
         metrics.registerCircuitBreakerStateGauge(aiCircuitBreaker, properties.provider());
 
         return new AiAdvisedDecisionService(
-                decisionService, aiDecisionAdvisor, adviceValidator,
-                auditService, costTracker, metrics,
-                aiCircuitBreaker, aiRetry, aiExecutor, properties
+                decisionService, advisoryExecutor, adviceValidator,
+                auditService, costTracker, metrics, properties
         );
     }
 }

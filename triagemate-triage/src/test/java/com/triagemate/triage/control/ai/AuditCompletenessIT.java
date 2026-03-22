@@ -1,5 +1,15 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.audit.JdbcAiAuditRepository;
+import com.triagemate.triage.control.ai.audit.AiAuditRepository;
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.TransientAiException;
+import com.triagemate.triage.control.ai.resilience.PermanentAiException;
+
 import com.triagemate.testsupport.JdbcIntegrationTestBase;
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionOutcome;
@@ -216,16 +226,14 @@ class AuditCompletenessIT extends JdbcIntegrationTestBase {
         Retry retry = RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build())
                 .retry("m11-audit-" + System.nanoTime());
 
+        AiMetrics m = new AiMetrics(meterRegistry);
         return new AiAdvisedDecisionService(
                 new DeterministicStub(),
-                advisor,
+                new AiAdvisoryExecutor(advisor, m, cb, retry, Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(props),
                 auditService,
                 costTracker,
-                new AiMetrics(meterRegistry),
-                cb, retry,
-                Executors.newSingleThreadExecutor(),
-                props
+                m, props
         );
     }
 

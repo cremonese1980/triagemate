@@ -1,4 +1,4 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.resilience;
 
 import com.triagemate.triage.config.MdcTaskDecorator;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

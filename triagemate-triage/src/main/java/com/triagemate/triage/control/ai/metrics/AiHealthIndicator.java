@@ -1,4 +1,6 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.metrics;
+
+import com.triagemate.triage.control.ai.AiAdvisoryProperties;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.springframework.boot.actuate.health.Health;

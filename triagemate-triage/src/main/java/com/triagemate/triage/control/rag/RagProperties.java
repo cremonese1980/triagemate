@@ -11,7 +11,8 @@ public record RagProperties(
         int embeddingDimension,
         int maxContextSummaryLength,
         double defaultQualityScore,
-        Retrieval retrieval
+        Retrieval retrieval,
+        Cache cache
 ) {
 
     public record Retrieval(int topK, double minQualityScore, String minPolicyVersion) {
@@ -21,11 +22,18 @@ public record RagProperties(
         }
     }
 
+    public record Cache(int maxEntries) {
+        public Cache {
+            if (maxEntries <= 0) maxEntries = 10000;
+        }
+    }
+
     public RagProperties {
         embeddingModel = Objects.requireNonNullElse(embeddingModel, "nomic-embed-text");
         if (embeddingDimension <= 0) embeddingDimension = 768;
         if (maxContextSummaryLength <= 0) maxContextSummaryLength = 500;
         if (defaultQualityScore <= 0.0 || defaultQualityScore > 1.0) defaultQualityScore = 0.5;
         if (retrieval == null) retrieval = new Retrieval(3, 0.5, null);
+        if (cache == null) cache = new Cache(10000);
     }
 }

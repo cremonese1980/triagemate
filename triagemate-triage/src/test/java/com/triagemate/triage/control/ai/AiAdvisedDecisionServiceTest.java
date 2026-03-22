@@ -1,5 +1,14 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.BudgetExceededException;
+import com.triagemate.triage.control.ai.resilience.TransientAiException;
+import com.triagemate.triage.control.ai.resilience.PermanentAiException;
+
 import com.triagemate.triage.control.decision.*;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -48,15 +57,17 @@ class AiAdvisedDecisionServiceTest {
         Retry retry = RetryRegistry.of(RetryConfig.custom()
                 .maxAttempts(1).build()).retry("test");
 
+        AiMetrics metrics = new AiMetrics(meterRegistry);
+        AiAdvisoryExecutor executor = new AiAdvisoryExecutor(
+                stubAdvisor, metrics, cb, retry, Executors.newSingleThreadExecutor());
+
         service = new AiAdvisedDecisionService(
                 stubDelegate,
-                stubAdvisor,
+                executor,
                 new AiAdviceValidator(properties),
                 new TestAiAuditService(),
                 new AiCostTracker(properties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                cb, retry,
-                Executors.newSingleThreadExecutor(),
+                metrics,
                 properties
         );
     }
@@ -151,16 +162,17 @@ class AiAdvisedDecisionServiceTest {
                 10, 20, 0.001, 50
         ));
 
+        AiMetrics timeoutMetrics = new AiMetrics(meterRegistry);
         AiAdvisedDecisionService timeoutService = new AiAdvisedDecisionService(
                 stubDelegate,
-                slowAdvisor,
+                new AiAdvisoryExecutor(slowAdvisor, timeoutMetrics,
+                        CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("timeout"),
+                        RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("timeout"),
+                        Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(timeoutProperties),
                 new TestAiAuditService(),
                 new AiCostTracker(timeoutProperties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("timeout"),
-                RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("timeout"),
-                Executors.newSingleThreadExecutor(),
+                timeoutMetrics,
                 timeoutProperties
         );
 
@@ -192,16 +204,17 @@ class AiAdvisedDecisionServiceTest {
                 10, 20, 0.001, 50
         ));
 
+        AiMetrics budgetMetrics = new AiMetrics(meterRegistry);
         AiAdvisedDecisionService budgetService = new AiAdvisedDecisionService(
                 stubDelegate,
-                stubAdvisor,
+                new AiAdvisoryExecutor(stubAdvisor, budgetMetrics,
+                        CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("budget"),
+                        RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("budget"),
+                        Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(tightBudgetProps),
                 new TestAiAuditService(),
                 costTracker,
-                new AiMetrics(meterRegistry),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("budget"),
-                RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("budget"),
-                Executors.newSingleThreadExecutor(),
+                budgetMetrics,
                 tightBudgetProps
         );
 
@@ -232,16 +245,16 @@ class AiAdvisedDecisionServiceTest {
                 .retryOnException(e -> e instanceof TransientAiException)
                 .build()).retry("retry-transient");
 
+        AiMetrics retryMetrics = new AiMetrics(meterRegistry);
         AiAdvisedDecisionService retryService = new AiAdvisedDecisionService(
                 stubDelegate,
-                flakyAdvisor,
+                new AiAdvisoryExecutor(flakyAdvisor, retryMetrics,
+                        CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("retry-transient"),
+                        retry, Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(properties),
                 new TestAiAuditService(),
                 new AiCostTracker(properties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("retry-transient"),
-                retry,
-                Executors.newSingleThreadExecutor(),
+                retryMetrics,
                 properties
         );
 
@@ -266,16 +279,16 @@ class AiAdvisedDecisionServiceTest {
                 .ignoreExceptions(PermanentAiException.class)
                 .build()).retry("retry-permanent");
 
+        AiMetrics permMetrics = new AiMetrics(meterRegistry);
         AiAdvisedDecisionService retryService = new AiAdvisedDecisionService(
                 stubDelegate,
-                permanentFailureAdvisor,
+                new AiAdvisoryExecutor(permanentFailureAdvisor, permMetrics,
+                        CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("retry-permanent"),
+                        retry, Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(properties),
                 new TestAiAuditService(),
                 new AiCostTracker(properties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("retry-permanent"),
-                retry,
-                Executors.newSingleThreadExecutor(),
+                permMetrics,
                 properties
         );
 
@@ -291,16 +304,17 @@ class AiAdvisedDecisionServiceTest {
             throw new java.util.concurrent.RejectedExecutionException("queue full");
         };
 
+        AiMetrics rejectMetrics = new AiMetrics(meterRegistry);
         AiAdvisedDecisionService rejectingService = new AiAdvisedDecisionService(
                 stubDelegate,
-                stubAdvisor,
+                new AiAdvisoryExecutor(stubAdvisor, rejectMetrics,
+                        CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("queue-full"),
+                        RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("queue-full"),
+                        rejectingExecutor),
                 new AiAdviceValidator(properties),
                 new TestAiAuditService(),
                 new AiCostTracker(properties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("queue-full"),
-                RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("queue-full"),
-                rejectingExecutor,
+                rejectMetrics,
                 properties
         );
 
@@ -331,15 +345,17 @@ class AiAdvisedDecisionServiceTest {
 
         AiCostTracker costTracker = new AiCostTracker(perDecisionProps, meterRegistry);
 
+        AiMetrics perDecMetrics = new AiMetrics(meterRegistry);
         AiAdvisedDecisionService perDecisionService = new AiAdvisedDecisionService(
-                stubDelegate, advisor,
+                stubDelegate,
+                new AiAdvisoryExecutor(advisor, perDecMetrics,
+                        CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("per-decision"),
+                        RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("per-decision"),
+                        Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(perDecisionProps),
                 new TestAiAuditService(),
                 costTracker,
-                new AiMetrics(meterRegistry),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("per-decision"),
-                RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("per-decision"),
-                Executors.newSingleThreadExecutor(),
+                perDecMetrics,
                 perDecisionProps
         );
 

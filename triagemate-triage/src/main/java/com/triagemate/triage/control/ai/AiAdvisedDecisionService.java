@@ -1,22 +1,22 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+import com.triagemate.triage.control.ai.resilience.BudgetExceededException;
+
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionResult;
 import com.triagemate.triage.control.decision.DecisionService;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
-import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import io.github.resilience4j.retry.Retry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Decorator around {@link DecisionService} that adds an AI advisory layer.
@@ -29,37 +29,28 @@ public class AiAdvisedDecisionService implements DecisionService {
     private static final Logger log = LoggerFactory.getLogger(AiAdvisedDecisionService.class);
 
     private final DecisionService delegate;
-    private final AiDecisionAdvisor aiAdvisor;
+    private final AiAdvisoryExecutor advisoryExecutor;
     private final AiAdviceValidator adviceValidator;
     private final AiAuditService auditService;
     private final AiCostTracker costTracker;
     private final AiMetrics metrics;
-    private final CircuitBreaker circuitBreaker;
-    private final Retry retry;
-    private final Executor aiExecutor;
     private final AiAdvisoryProperties properties;
 
     public AiAdvisedDecisionService(
             DecisionService delegate,
-            AiDecisionAdvisor aiAdvisor,
+            AiAdvisoryExecutor advisoryExecutor,
             AiAdviceValidator adviceValidator,
             AiAuditService auditService,
             AiCostTracker costTracker,
             AiMetrics metrics,
-            CircuitBreaker circuitBreaker,
-            Retry retry,
-            Executor aiExecutor,
             AiAdvisoryProperties properties
     ) {
         this.delegate = delegate;
-        this.aiAdvisor = aiAdvisor;
+        this.advisoryExecutor = advisoryExecutor;
         this.adviceValidator = adviceValidator;
         this.auditService = auditService;
         this.costTracker = costTracker;
         this.metrics = metrics;
-        this.circuitBreaker = circuitBreaker;
-        this.retry = retry;
-        this.aiExecutor = aiExecutor;
         this.properties = properties;
     }
 
@@ -96,28 +87,9 @@ public class AiAdvisedDecisionService implements DecisionService {
     }
 
     private AiDecisionAdvice getAiAdvice(DecisionContext<?> context, DecisionResult deterministicResult) {
-        CompletableFuture<AiDecisionAdvice> future = null;
-        AtomicReference<Thread> aiThread = new AtomicReference<>();
         try {
-            // Atomically check budget and reserve estimated cost
             costTracker.checkAndReserveBudget(properties.cost().estimatedCostUsd());
-
-            long timeoutMs = properties.timeouts().advisory().toMillis();
-
-            future = CompletableFuture.supplyAsync(
-                    () -> {
-                        aiThread.set(Thread.currentThread());
-                        // CB wraps retry: CB sees 1 failure per invocation (after retries exhausted),
-                        // not N failures (one per retry attempt). This prevents premature CB opening.
-                        return CircuitBreaker.decorateSupplier(circuitBreaker,
-                                Retry.decorateSupplier(retry,
-                                        () -> aiAdvisor.advise(context, deterministicResult))
-                        ).get();
-                    },
-                    aiExecutor
-            );
-
-            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            return advisoryExecutor.execute(context, deterministicResult, properties.timeouts().advisory());
 
         } catch (RejectedExecutionException e) {
             log.warn("AI executor queue full, falling back to deterministic decision");
@@ -138,16 +110,8 @@ public class AiAdvisedDecisionService implements DecisionService {
             return AiDecisionAdvice.NONE;
 
         } catch (Exception e) {
-            if (future != null && !future.isDone()) {
-                future.cancel(true);
-            }
-            Thread t = aiThread.get();
-            if (t != null) {
-                t.interrupt();
-            }
             Throwable cause = e.getCause() != null ? e.getCause() : e;
 
-            // CallNotPermittedException from async execution gets wrapped in ExecutionException
             if (cause instanceof CallNotPermittedException) {
                 log.warn("AI circuit breaker open, falling back to deterministic decision");
                 metrics.recordFallback("circuit_breaker_open");
