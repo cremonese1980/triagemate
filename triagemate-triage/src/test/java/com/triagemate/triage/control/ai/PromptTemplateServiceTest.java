@@ -1,5 +1,7 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.adapter.PromptTemplateService;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;

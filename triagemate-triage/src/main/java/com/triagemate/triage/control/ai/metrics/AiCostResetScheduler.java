@@ -1,4 +1,4 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.metrics;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

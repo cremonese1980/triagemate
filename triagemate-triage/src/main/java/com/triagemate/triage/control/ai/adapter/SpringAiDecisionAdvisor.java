@@ -1,4 +1,13 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.adapter;
+
+import com.triagemate.triage.control.ai.AiDecisionAdvisor;
+import com.triagemate.triage.control.ai.AiDecisionAdvice;
+import com.triagemate.triage.control.ai.AiAdvisoryProperties;
+import com.triagemate.triage.control.ai.AiClassificationResponse;
+import com.triagemate.triage.control.ai.HistoricalContextFormatter;
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryException;
+import com.triagemate.triage.control.ai.resilience.TransientAiException;
+import com.triagemate.triage.control.ai.resilience.PermanentAiException;
 
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionResult;
@@ -44,7 +53,7 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
             AiAdvisoryProperties properties
     ) {
         this(chatClient, promptTemplateService, responseParser, promptSanitizer,
-                properties, null, null, null);
+                properties, null, null, null, null);
     }
 
     public SpringAiDecisionAdvisor(
@@ -57,6 +66,21 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
             PolicyFamilyProvider policyFamilyProvider,
             RagProperties ragProperties
     ) {
+        this(chatClient, promptTemplateService, responseParser, promptSanitizer,
+                properties, memoryService, policyFamilyProvider, ragProperties, null);
+    }
+
+    public SpringAiDecisionAdvisor(
+            ChatClient chatClient,
+            PromptTemplateService promptTemplateService,
+            AiResponseParser responseParser,
+            PromptSanitizer promptSanitizer,
+            AiAdvisoryProperties properties,
+            DecisionMemoryService memoryService,
+            PolicyFamilyProvider policyFamilyProvider,
+            RagProperties ragProperties,
+            HistoricalContextFormatter formatter
+    ) {
         this.chatClient = chatClient;
         this.promptTemplateService = promptTemplateService;
         this.responseParser = responseParser;
@@ -65,7 +89,7 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
         this.memoryService = memoryService;
         this.policyFamilyProvider = policyFamilyProvider;
         this.ragProperties = ragProperties;
-        this.contextFormatter = new HistoricalContextFormatter();
+        this.contextFormatter = (formatter != null) ? formatter : new HistoricalContextFormatter();
     }
 
     @Override

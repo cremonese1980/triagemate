@@ -1,5 +1,18 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.TransientAiException;
+import com.triagemate.triage.control.ai.resilience.PermanentAiException;
+import com.triagemate.triage.control.ai.resilience.AiResilienceConfig;
+import com.triagemate.triage.control.ai.resilience.AiExecutorConfig;
+import com.triagemate.triage.control.ai.resilience.BudgetExceededException;
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.metrics.AiHealthIndicator;
+import com.triagemate.triage.control.ai.metrics.AiCostResetScheduler;
+
 import com.triagemate.triage.control.decision.*;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -130,16 +143,14 @@ class AiVerificationScenariosTest {
                 );
             };
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    new StubDecisionService(), slowAdvisor,
+                    new StubDecisionService(),
+                    new AiAdvisoryExecutor(slowAdvisor, m, CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("v2"), RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("v2"), Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(shortTimeout),
                     auditService,
                     new AiCostTracker(shortTimeout, meterRegistry),
-                    new AiMetrics(meterRegistry),
-                    CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("v2"),
-                    RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("v2"),
-                    Executors.newSingleThreadExecutor(),
-                    shortTimeout
+                    m, shortTimeout
             );
 
             // Step 1-2: Mock AI delays > timeout
@@ -235,15 +246,14 @@ class AiVerificationScenariosTest {
                 );
             };
 
+            AiMetrics m = metrics;
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    new StubDecisionService(), advisor,
+                    new StubDecisionService(),
+                    new AiAdvisoryExecutor(advisor, m, cb, RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("v4"), Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(properties),
                     auditService,
                     new AiCostTracker(properties, meterRegistry),
-                    metrics, cb,
-                    RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("v4"),
-                    Executors.newSingleThreadExecutor(),
-                    properties
+                    m, properties
             );
 
             // Step 1: 4 consecutive failures
@@ -312,15 +322,14 @@ class AiVerificationScenariosTest {
                     10, 20, 0.001, 50
             );
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    new StubDecisionService(), (ctx, det) -> advice,
+                    new StubDecisionService(),
+                    new AiAdvisoryExecutor((ctx, det) -> advice, m, CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("v5"), RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("v5"), Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(tightBudget),
-                    auditService, costTracker,
-                    new AiMetrics(meterRegistry),
-                    CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("v5"),
-                    RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("v5"),
-                    Executors.newSingleThreadExecutor(),
-                    tightBudget
+                    auditService,
+                    costTracker,
+                    m, tightBudget
             );
 
             // Step 2-3: AI calls return NONE
@@ -415,15 +424,14 @@ class AiVerificationScenariosTest {
     private AiAdvisedDecisionService buildService(
             AiDecisionAdvisor advisor, CircuitBreaker cb,
             io.github.resilience4j.retry.Retry retry) {
+        AiMetrics m = new AiMetrics(meterRegistry);
         return new AiAdvisedDecisionService(
-                new StubDecisionService(), advisor,
+                new StubDecisionService(),
+                new AiAdvisoryExecutor(advisor, m, cb, retry, Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(properties),
                 auditService,
                 new AiCostTracker(properties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                cb, retry,
-                Executors.newSingleThreadExecutor(),
-                properties
+                m, properties
         );
     }
 

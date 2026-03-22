@@ -1,5 +1,6 @@
 package com.triagemate.triage.control.rag;
 
+import com.triagemate.triage.control.ai.HistoricalContextFormatter;
 import com.triagemate.triage.control.policy.PolicyFamilyProvider;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -13,6 +14,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @ConditionalOnProperty(name = "triagemate.rag.enabled", havingValue = "true")
 @EnableConfigurationProperties(RagProperties.class)
 public class RagConfig {
+
+    @Bean
+    public HistoricalContextFormatter historicalContextFormatter() {
+        return new HistoricalContextFormatter();
+    }
 
     @Bean
     public ContentHasher contentHasher() {

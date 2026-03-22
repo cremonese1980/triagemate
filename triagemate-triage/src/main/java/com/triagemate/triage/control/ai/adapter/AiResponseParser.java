@@ -1,4 +1,6 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.adapter;
+
+import com.triagemate.triage.control.ai.AiClassificationResponse;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
