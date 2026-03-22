@@ -1,5 +1,10 @@
 package com.triagemate.triage.control.ai;
 
+
+import com.triagemate.triage.control.ai.adapter.PromptSanitizer;
+import com.triagemate.triage.control.ai.adapter.PromptTemplateService;
+import com.triagemate.triage.control.ai.adapter.SpringAiDecisionAdvisor;
+
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionOutcome;
 import com.triagemate.triage.control.decision.DecisionResult;
@@ -50,8 +55,11 @@ class SpringAiDecisionAdvisorRagTest {
         );
 
         RagProperties ragProperties = new RagProperties(
-                true, "nomic-embed-text", 768, 800,0.5,
-                new RagProperties.Retrieval(3, 0.7, "2.0.0")
+
+                true, "nomic-embed-text", 768, 800, 0.5,
+                new RagProperties.Retrieval(3, 0.7, "2.0.0"),
+                null
+
         );
 
         advisor = new SpringAiDecisionAdvisor(
