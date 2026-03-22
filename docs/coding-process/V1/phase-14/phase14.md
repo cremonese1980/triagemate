@@ -13,20 +13,23 @@ Target Tag:   v0.14.0
 Origin:       Promoted from Phase 12B.1 (RAG over Decision Memory)
 
 Status:
-  curated_dataset:          not_implemented
-  embedding_pipeline:       not_implemented
-  embedding_cache:          not_implemented
-  vector_storage:           not_implemented
-  retrieval_service:        not_implemented
-  context_injection:        not_implemented
-  reindexing_lifecycle:     not_implemented
+  curated_dataset:          implemented
+  embedding_pipeline:       implemented
+  embedding_cache:          implemented (+ eviction service)
+  vector_storage:           implemented (HNSW index)
+  retrieval_service:        implemented
+  context_injection:        implemented
+  reindexing_lifecycle:     implemented
+  cache_eviction:           implemented (scheduled LRU, V9 migration)
+  auto_embed_on_curation:   implemented (event-driven listener)
+  hnsw_index:               implemented (V10 migration, replaces IVFFlat)
 
 Tests:
-  unit:        pending
-  integration: pending
+  unit:        passing
+  integration: passing
   manual:      pending
 
-Completion Criteria: NOT_MET
+Completion Criteria: PARTIALLY_MET (manual verification pending)
 ```
 
 ## Objective
@@ -343,6 +346,14 @@ in the same vector space.
 - On model change: background re-embedding job regenerates all vectors
 - During re-indexing: retrieval degrades gracefully (fewer results, not wrong results)
 - Old embeddings are retained until re-indexing completes, then archived
+
+**Operational improvements (Pass 3):**
+- **Cache eviction:** `EmbeddingCacheEvictionService` with `@Scheduled` LRU eviction
+  (V9 migration adds `idx_embedding_cache_lru` index on `last_accessed_at`)
+- **Auto-embed on curation:** `ExplanationCuratedEvent` + `EmbeddingGenerationListener`
+  (async, event-driven, conditional on `triagemate.rag.auto-embed.enabled=true`)
+- **HNSW index:** V10 migration replaces IVFFlat with HNSW (`m=16, ef_construction=64`)
+  for better recall without VACUUM dependency
 
 **Implementation notes:**
 - `EmbeddingReindexService` orchestrates the re-indexing lifecycle:
