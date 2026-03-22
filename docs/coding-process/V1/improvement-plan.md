@@ -1127,7 +1127,7 @@ V2 scope. Includes:
 
 | Pass | Status | Branch | Commit |
 |------|--------|--------|--------|
-| 1 | NOT STARTED | — | — |
-| 2 | NOT STARTED | — | — |
-| 3 | NOT STARTED | — | — |
-| 4 | NOT STARTED | — | — |
+| 1 | DONE | claude/review-phase14-docs-MjAUz | `test(ai): add concurrency, pipeline, wiring, and version filtering tests` |
+| 2 | DONE | claude/review-phase14-docs-MjAUz | `refactor(ai): sub-package control.ai, extract AiAdvisoryExecutor, inject HistoricalContextFormatter via DI` |
+| 3 | DONE | claude/review-phase14-docs-MjAUz | `feat(rag): add embedding cache eviction` / `feat(rag): auto-embed on curation` / `feat(rag): switch to HNSW` |
+| 4 | DONE | claude/review-phase14-docs-MjAUz | `fix(ai): harden PromptSanitizer against unicode bypass and expanded injection patterns` |
