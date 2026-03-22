@@ -31,7 +31,7 @@ public class AiAuditService {
     }
 
     // Test-friendly constructor (no metrics)
-    protected AiAuditService(AiAuditRepository repository) {
+    public AiAuditService(AiAuditRepository repository) {
         this.repository = repository;
         this.persistenceFailures = null;
     }

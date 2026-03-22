@@ -149,7 +149,7 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
     }
 
     /* visible for testing */
-    AiAdvisoryException classifyException(Exception e) {
+    public AiAdvisoryException classifyException(Exception e) {
         Throwable cause = e;
         while (cause != null) {
             if (cause instanceof HttpStatusCodeException httpEx) {
