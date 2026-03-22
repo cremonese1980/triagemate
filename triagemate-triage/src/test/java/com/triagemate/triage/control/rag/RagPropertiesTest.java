@@ -8,7 +8,7 @@ class RagPropertiesTest {
 
     @Test
     void defaultValues() {
-        RagProperties props = new RagProperties(false, null, 0, 0, 0.0, null);
+        RagProperties props = new RagProperties(false, null, 0, 0, 0.0, null, null);
 
         assertFalse(props.enabled());
         assertEquals("nomic-embed-text", props.embeddingModel());
@@ -19,12 +19,15 @@ class RagPropertiesTest {
         assertEquals(3, props.retrieval().topK());
         assertEquals(0.5, props.retrieval().minQualityScore());
         assertNull(props.retrieval().minPolicyVersion());
+        assertNotNull(props.cache());
+        assertEquals(10000, props.cache().maxEntries());
     }
 
     @Test
     void customValues() {
         RagProperties.Retrieval retrieval = new RagProperties.Retrieval(5, 0.7, "2.0.0");
-        RagProperties props = new RagProperties(true, "text-embedding-3-small", 1536, 800, 0.7, retrieval);
+        RagProperties.Cache cache = new RagProperties.Cache(5000);
+        RagProperties props = new RagProperties(true, "text-embedding-3-small", 1536, 800, 0.7, retrieval, cache);
 
         assertTrue(props.enabled());
         assertEquals("text-embedding-3-small", props.embeddingModel());
@@ -34,6 +37,16 @@ class RagPropertiesTest {
         assertEquals(5, props.retrieval().topK());
         assertEquals(0.7, props.retrieval().minQualityScore());
         assertEquals("2.0.0", props.retrieval().minPolicyVersion());
+        assertEquals(5000, props.cache().maxEntries());
+    }
+
+    @Test
+    void cacheDefaults() {
+        RagProperties.Cache cache = new RagProperties.Cache(0);
+        assertEquals(10000, cache.maxEntries());
+
+        RagProperties.Cache custom = new RagProperties.Cache(500);
+        assertEquals(500, custom.maxEntries());
     }
 
     @Test
