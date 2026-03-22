@@ -86,6 +86,89 @@ class ExplanationCurationIT extends JdbcIntegrationTestBase {
         assertThat(count).isEqualTo(1);
     }
 
+    @Test
+    void retryOutcomeIsNotCurated() {
+        DecisionResult result = DecisionResult.of(
+                DecisionOutcome.RETRY, "RULE_RETRY_REQUIRED",
+                Map.of("decisionId", "dec-it-3"),
+                ReasonCode.POLICY_REJECTED, "Retry required by policy", "1.0.0"
+        );
+
+        curationService.curateFromDecision(result, DecisionContext.of(
+                "evt-it-3", "InputReceived", 1, Instant.now(),
+                Map.of(), "retry payload"
+        ));
+
+        assertThat(rowCount()).isZero();
+    }
+
+    @Test
+    void genericReasonIsNotCurated() {
+        DecisionResult result = DecisionResult.of(
+                DecisionOutcome.ACCEPT, "unknown",
+                Map.of("decisionId", "dec-it-4"),
+                null, null, "1.0.0"
+        );
+
+        curationService.curateFromDecision(result, DecisionContext.of(
+                "evt-it-4", "InputReceived", 1, Instant.now(),
+                Map.of(), "generic payload"
+        ));
+
+        assertThat(rowCount()).isZero();
+    }
+
+    @Test
+    void aiOverrideClassificationIsStoredWhenPresent() {
+        DecisionResult result = DecisionResult.of(
+                DecisionOutcome.ACCEPT, "RULE_ERROR_KEYWORDS",
+                Map.of(
+                        "decisionId", "dec-it-5",
+                        "aiOverrideApplied", true,
+                        "aiSuggestedClassification", "AI_ESCALATION"
+                ),
+                ReasonCode.POLICY_REJECTED, "Escalated by advisory", "1.0.0"
+        );
+
+        curationService.curateFromDecision(result, DecisionContext.of(
+                "evt-it-5", "InputReceived", 1, Instant.now(),
+                Map.of(), "override payload"
+        ));
+
+        String classification = jdbcTemplate.queryForObject(
+                "SELECT classification FROM decision_explanations LIMIT 1", String.class
+        );
+        assertThat(classification).isEqualTo("AI_ESCALATION");
+    }
+
+    @Test
+    void contextSummaryIsTruncatedToFiveHundredCharacters() {
+        String payload = "x".repeat(700);
+        DecisionResult result = DecisionResult.of(
+                DecisionOutcome.ACCEPT, "RULE_ERROR_KEYWORDS",
+                Map.of("decisionId", "dec-it-6"),
+                ReasonCode.POLICY_REJECTED, "Long payload captured", "1.0.0"
+        );
+
+        curationService.curateFromDecision(result, DecisionContext.of(
+                "evt-it-6", "InputReceived", 1, Instant.now(),
+                Map.of(), payload
+        ));
+
+        String summary = jdbcTemplate.queryForObject(
+                "SELECT decision_context_summary FROM decision_explanations LIMIT 1", String.class
+        );
+        assertThat(summary).hasSize(500);
+        assertThat(summary).isEqualTo(payload.substring(0, 500));
+    }
+
+    private int rowCount() {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM decision_explanations", Integer.class
+        );
+        return count != null ? count : 0;
+    }
+
     static class TestConfig {
         @Bean
         ExplanationCurationService explanationCurationService(
