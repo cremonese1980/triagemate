@@ -1,8 +1,6 @@
-package com.triagemate.triage.control.ai;
+package com.triagemate.triage.control.ai.adapter;
 
-import com.triagemate.triage.control.ai.adapter.PromptSanitizer;
-import com.triagemate.triage.control.ai.adapter.PromptTemplateService;
-import com.triagemate.triage.control.ai.adapter.SpringAiDecisionAdvisor;
+import com.triagemate.triage.control.ai.AiAdvisoryProperties;
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionOutcome;
 import com.triagemate.triage.control.decision.DecisionResult;
