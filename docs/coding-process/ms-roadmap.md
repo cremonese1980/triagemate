@@ -300,7 +300,7 @@ Make the system production-observable and operationally mature.
 
 Full operational visibility and alertable signals.
 
-**⏭ Status: Planned**
+**✅ Status: DONE**
 
 ---
 
@@ -414,7 +414,7 @@ AI improves the quality of decisions while the deterministic system preserves co
 
 ---
 
-**⏭ Status:** Planned
+**✅ Status: DONE** (12A shipped — 12B multi-provider and 12C governance deferred to V2)
 
 ---
 
@@ -436,7 +436,7 @@ Make decisions auditable, versioned, and replayable for governance.
 
 Governance-grade decision engine with replay capability.
 
-**🟡 Status: IN PROGRESS**
+**✅ Status: DONE**
 
 ---
 
@@ -470,17 +470,129 @@ This phase transforms AI suggestions from stateless reasoning into **context-awa
 
 AI advisory enriched with relevant historical context. Graceful degradation when RAG is unavailable.
 
-**Closes V1.0 scope.**
-
-**⏭ Status: Planned**
+**✅ Status: DONE**
 
 > Detailed spec: `docs/coding-process/V1/phase-14/phase14.md`
 
 ---
 
+## PHASE 15 — Ingest Module Hardening
+
+### Objective
+
+Transform the ingest module from a barebones HTTP-to-Kafka relay into a production-worthy message ingestion gateway.
+
+The current ingest module (Phase 6.2) is a minimal skeleton: single POST endpoint, no authentication, no rate limiting, `subject`/`from` fields always null, playground dead code in tests. For V1 release this must become a proper entry point.
+
+### Concepts
+
+- **Input validation & sanitization** (content length limits, channel whitelist, payload sanitization)
+- **Multi-channel message normalization** (extract subject/from from structured formats, channel-specific parsers)
+- **API key authentication** (minimum viable protection — not exposed to the public internet)
+- **Observability alignment** (structured logging discipline matching triage module, ingest-specific metrics)
+- **Code hygiene** (remove playground dead code, proper test coverage, error handling)
+
+### Sub-phases
+
+#### PHASE 15.1 — Input Validation & Sanitization
+
+- Content length limits (max payload size)
+- Channel whitelist/validation
+- Request body sanitization
+- Basic rate limiting
+
+#### PHASE 15.2 — Multi-Channel Message Normalization
+
+- Extract `subject` and `from` from structured JSON payloads
+- Channel-specific parsers (email-like, ticket-like, raw message)
+- Normalize to `InputReceivedV1` format
+
+#### PHASE 15.3 — API Authentication
+
+- API key authentication filter
+- Per-key channel permissions
+- Authentication failure metrics
+
+#### PHASE 15.4 — Observability & Cleanup
+
+- Structured logging aligned with triage module
+- Ingest-specific metrics (messages/sec, channel distribution, validation failures)
+- Health checks (Kafka connectivity)
+- Remove playground dead code from tests
+- Expand test coverage
+
+### Outcome
+
+Production-worthy message ingestion gateway with validation, authentication, and observability.
+
+**⏭ Status: Planned**
+
+---
+
+## PHASE 16 — Production Grade
+
+### Objective
+
+Everything required to deploy TriageMate V1 to a real environment with confidence.
+
+While earlier phases focus on correctness and architecture, this phase focuses on **operational readiness** for actual deployment.
+
+### Concepts
+
+- **Configuration discipline** (production Spring profiles, externalized secrets, configuration validation on startup)
+- **Deployment readiness** (Docker Compose production-ready, health/readiness probes, resource limits)
+- **Graceful lifecycle** (ordered shutdown — drain Kafka consumers, complete in-flight work; startup ordering — DB ready before consumers)
+- **Security hardening** (HTTPS/TLS termination, CORS configuration, end-to-end API authentication)
+- **Operational baseline** (performance benchmark, alerting thresholds, operational runbook)
+
+### Sub-phases
+
+#### PHASE 16.1 — Configuration & Secrets
+
+- Production Spring profile (`application-prod.yml`)
+- Externalized secrets (environment variables / vault integration)
+- Configuration validation on startup (fail-fast on missing required config)
+- Environment-specific Kafka and DB settings
+
+#### PHASE 16.2 — Deployment
+
+- Production Docker Compose (resource limits, restart policies, networking)
+- Health and readiness probes for all services
+- Database migration strategy (Flyway in production)
+- Container image optimization
+
+#### PHASE 16.3 — Graceful Lifecycle
+
+- Shutdown hooks (wait for message processing + DB transaction completion)
+- Kafka consumer pause before shutdown
+- Startup ordering (DB health → Kafka health → consumer start)
+- No partially processed events on restart
+
+#### PHASE 16.4 — Security
+
+- HTTPS/TLS termination (reverse proxy or embedded)
+- CORS configuration
+- API authentication end-to-end (ingest → triage if needed)
+- Input validation hardening across both modules
+
+#### PHASE 16.5 — Operational Readiness
+
+- Performance baseline (throughput, latency under load)
+- Alerting thresholds (lag, error rate, circuit breaker state)
+- Minimal operational runbook (startup, shutdown, common issues, log queries)
+- Backup/restore procedures for PostgreSQL
+
+### Outcome
+
+TriageMate V1 deployable to a real environment with confidence.
+
+**⏭ Status: Planned**
+
+---
+
 # 🎯 TRIAGEMATE V1.0 COMPLETION POINT
 
-**TriageMate V1.0 is considered complete at the end of Phase 14.**
+**TriageMate V1.0 is considered complete at the end of Phase 16.**
 
 At that point the system guarantees:
 
@@ -490,22 +602,27 @@ At that point the system guarantees:
 ✅ **AI-powered decision support** (Phase 12 — Core identity)
 ✅ **Decision versioning & replay** (Phase 13 — Governance)
 ✅ **RAG over decision memory** (Phase 14 — Context-aware AI)
+✅ **Production-ready ingestion** (Phase 15 — Ingest module)
+✅ **Deployment readiness** (Phase 16 — Production grade)
 
 **V1.0 is production-ready for:**
 - Single-region deployment
 - Moderate load (thousands of decisions/day)
 - Governance & audit requirements
 - AI-assisted intelligent routing with historical context
+- Authenticated API ingestion with multi-channel support
+
+> Detailed review: `docs/coding-process/V1/v1-final-review.md`
 
 ---
 
 # 🚀 TRIAGEMATE V2.0 (FUTURE)
 
-**Phases 15–19 extend the system into a full distributed governance platform.**
+**Phases 17–21 extend the system into a full distributed governance platform.**
 
 ---
 
-## PHASE 15 — Horizontal Scalability & Concurrency Control (HARDCORE)
+## PHASE 17 — Horizontal Scalability & Concurrency Control (HARDCORE)
 
 ### Objective
 
@@ -526,9 +643,11 @@ System scales horizontally to **tens of thousands of decisions/day** with correc
 
 **⏭ Status: V2.0 — Planned**
 
+> Detailed spec: `docs/coding-process/V2/phase-17/phase17.md`
+
 ---
 
-## PHASE 16 — Policy Engine Isolation & Versioned Rule Sets
+## PHASE 18 — Policy Engine Isolation & Versioned Rule Sets
 
 ### Objective
 
@@ -549,7 +668,7 @@ Non-developers can author and test policies.
 
 ---
 
-## PHASE 17 — Multi-Tenant Governance
+## PHASE 19 — Multi-Tenant Governance
 
 ### Objective
 
@@ -570,7 +689,7 @@ SaaS-ready TriageMate.
 
 ---
 
-## PHASE 18 — Tamper-Proof Audit Ledger
+## PHASE 20 — Tamper-Proof Audit Ledger
 
 ### Objective
 
@@ -591,7 +710,7 @@ Regulatory-grade audit trail.
 
 ---
 
-## PHASE 19 — Decision Simulation Sandbox
+## PHASE 21 — Decision Simulation Sandbox
 
 ### Objective
 
@@ -633,8 +752,8 @@ AI-driven message triage for SMEs.
 2. Learning depth > speed
 3. Refactors are intentional
 4. **This file is the single source of truth**
-5. **V1.0 scope is frozen at Phase 14**
-6. **V2.0 phases are aspirational, not committed**
+5. **V1.0 scope is frozen at Phase 16**
+6. **V2.0 phases (17–21) are aspirational, not committed**
 
 ---
 
@@ -649,7 +768,7 @@ AI-driven message triage for SMEs.
 
 ---
 
-**Document Version:** 3.0
-**Last Updated:** 2026-03-18
-**V1.0 Target Completion:** Phase 14
-**Next Review:** After Phase 14 completion
+**Document Version:** 4.0
+**Last Updated:** 2026-03-23
+**V1.0 Target Completion:** Phase 16
+**Next Milestone:** Phase 15 (Ingest Module Hardening)
