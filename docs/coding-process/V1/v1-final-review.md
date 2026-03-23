@@ -44,7 +44,7 @@ HTTP → triagemate-ingest → Kafka → triagemate-triage → Decision → Kafk
 | 9 | Persistence & Decision Memory | DONE | PostgreSQL, Flyway, durable idempotency |
 | 10 | Transactional Outbox | DONE | Atomic outbox, polling publisher |
 | 11 | Observability & Operational Hardening | DONE | Structured logging, MDC, metrics, health |
-| 12A | AI Advisory Core (MVP) | DONE | Spring AI, Anthropic, audit, cost tracking |
+| 12A | AI Advisory Core (MVP) | DONE | Spring AI, Ollama, audit, cost tracking |
 | 13 | Decision Versioning & Replay | DONE | Policy versioning, replay engine |
 | 14 | RAG over Decision Memory | DONE | Curation, embeddings, pgvector, retrieval |
 
@@ -156,7 +156,7 @@ These are acknowledged V1 limitations, not bugs:
 
 - **Ingest module is minimal** — single POST endpoint, no auth, no rate limiting, no multi-channel parsing (addressed in Phase 15)
 - **No production deployment config** — no prod profiles, no secrets management, no graceful shutdown (addressed in Phase 16)
-- **Phase 12B multi-provider** — only Anthropic; Ollama/OpenAI support deferred to V2
+- **Single AI provider** — only Ollama (local); cloud AI provider (Anthropic/OpenAI) integration deferred to Phase 16
 - **Phase 12C AI governance** — prompt versioning in DB, regression detection, confidence calibration deferred to V2
 - **Horizontal scaling** — single-instance only; multi-instance Kafka consumer scaling deferred to V2
 
@@ -164,119 +164,121 @@ These are acknowledged V1 limitations, not bugs:
 
 ## 8. Consolidated Manual Test Checklist
 
-This checklist merges and deduplicates all manual test scenarios from Phase 12 and Phase 14 reviews. Tests are organized by functional area.
+This checklist merges and deduplicates all manual test scenarios from Phase 12 and Phase 14 reviews. Tests are organized by functional area. Each test includes step-by-step instructions and explicit expected results to support execution.
+
+**Prerequisites:** `docker compose up --build` with all services running (ingest :8081, triage :8082, PostgreSQL, Kafka, Ollama).
 
 ### 8.1 — Feature Toggles & Conditional Activation
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-01 | Start with `triagemate.ai.enabled=false`. Publish valid input event. | Decision produced normally, no AI audit row, deterministic pipeline unchanged |
-| MT-02 | Start with `triagemate.rag.enabled=false`. Process a decision. | No RAG beans created, no `decision_explanations` entries |
-| MT-03 | Start with `rag.enabled=true` but no `EmbeddingModel` bean (no AI provider). | Curation occurs but no embeddings generated |
-| MT-04 | Start with `rag.enabled=true` + Ollama configured. | Full bean chain created (curation + embedding + retrieval) |
-| MT-05 | Switch AI enable flag off and restart. Re-run event flow. | AI layer cleanly disabled, no side effects on deterministic flow |
+| MT-01 | Set `triagemate.ai.enabled=false` in `application.yml`. Start triage. POST a valid JSON message to ingest (`POST http://localhost:8081/api/v1/messages`). Wait for Kafka consumer to process. Query `SELECT * FROM ai_decision_audit`. | Decision appears in `processed_events` with deterministic outcome. `ai_decision_audit` table has **zero rows** for this event. Logs show no AI-related activity. |
+| MT-02 | Set `triagemate.rag.enabled=false`. Start triage. Process a decision via ingest POST. Query `SELECT * FROM decision_explanations`. | No RAG-related beans in startup logs (`DecisionExplanationCurator`, `EmbeddingService`, `RetrievalService` absent). `decision_explanations` table has **zero new rows**. |
+| MT-03 | Set `triagemate.rag.enabled=true` but stop Ollama (`docker stop ollama`). Start triage. Process a decision. | Startup logs show curation beans created but no `EmbeddingModel` bean. `decision_explanations` gets a row (curation works). `decision_embeddings` gets **no row** (no embedding model available). |
+| MT-04 | Set `triagemate.rag.enabled=true` with Ollama running. Start triage. Process a decision. | Startup logs show full RAG bean chain. `decision_explanations` gets a row. `decision_embeddings` gets a row with `vector(768)` data. |
+| MT-05 | Start with `triagemate.ai.enabled=true`, process one event (verify AI audit row exists). Stop triage. Set `triagemate.ai.enabled=false`. Restart. Process another event. | First event: AI audit row present. Second event: no AI audit row, deterministic outcome only. No errors in logs during transition. |
 
 ### 8.2 — AI Advisory Core
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-06 | AI enabled, advisor returns high-confidence suggestion in allowlist. | `aiAdviceAccepted=true`, `aiAdviceStatus=ACCEPTED`, AI metadata present |
-| MT-07 | Advisor returns confidence below `min-confidence-for-suggestion`. | Deterministic outcome preserved, `aiAdviceStatus=REJECTED`, low confidence reason |
-| MT-08 | Advisor returns classification outside allowlist. | Advice rejected, deterministic result preserved |
-| MT-09 | Valid suggestion above suggestion threshold but below override threshold. | `aiAdviceStatus=ADVISORY`, deterministic outcome unchanged |
-| MT-10 | Force AI response time > advisory timeout. | Deterministic fallback, timeout metric incremented |
-| MT-11 | Force repeated failures until circuit opens. Publish while open. | Immediate deterministic fallback, circuit-breaker metric increment |
-| MT-12 | Constrain AI executor; burst traffic until queue saturation. | Queue-full fallback activates, no crash, deterministic pipeline stable |
-| MT-13 | Lower `max-per-decision-usd` to trigger cost guard. | Deterministic fallback, budget-exceeded metric recorded |
+| MT-06 | AI enabled with Ollama running. POST a message that the deterministic engine classifies as ACCEPT. Ollama returns a high-confidence suggestion (≥0.85) with a classification in the allowlist. Query `ai_decision_audit`. | Audit row shows `ai_advice_status=ACCEPTED`, `ai_advice_accepted=true`. The `suggested_classification` and `confidence` fields are populated. Decision outcome may reflect AI override if confidence ≥ override threshold. |
+| MT-07 | Configure `triagemate.ai.validation.min-confidence-for-suggestion=0.70`. Arrange Ollama to return confidence=0.50. Process a decision. | Audit row shows `ai_advice_status=REJECTED`, `rejection_reason` mentions low confidence. Final decision uses deterministic outcome unchanged. |
+| MT-08 | Configure `triagemate.ai.allowed-classifications=URGENT,NORMAL`. Arrange Ollama to return classification `SPAM` (not in allowlist). Process a decision. | Audit row shows `ai_advice_status=REJECTED`, `rejection_reason` mentions classification not in allowlist. Deterministic result preserved. |
+| MT-09 | Set `min-confidence-for-suggestion=0.70`, `min-confidence-for-override=0.85`. Arrange Ollama to return confidence=0.75. Process a decision. | Audit row shows `ai_advice_status=ADVISORY`. AI suggestion logged but deterministic outcome **not changed** (confidence between suggestion and override thresholds). |
+| MT-10 | Set `triagemate.ai.timeouts.advisory=1s`. Arrange Ollama to respond slowly (e.g., use a very large prompt or slow model). Process a decision. | Decision completes with deterministic fallback. Logs show timeout warning. `/actuator/prometheus` shows `ai_timeout_total` counter incremented. |
+| MT-11 | Set circuit breaker `failureRateThreshold=50`, `slidingWindowSize=4`. Send 3 requests that cause Ollama errors (e.g., stop Ollama). Then send a 4th request. | First 2-3 requests: deterministic fallback with error logged. After threshold: circuit opens. 4th request: immediate fallback without even calling Ollama. Logs show `"Circuit breaker is OPEN"`. |
+| MT-12 | Set `triagemate.ai.executor.queue-capacity=1`, `max-pool-size=1`. Send 5 concurrent messages via ingest rapidly. | Some decisions get AI advice, others fall back to deterministic with `"AI executor queue full"` in logs. No crashes, no stuck threads. All 5 decisions complete successfully. |
+| MT-13 | Set `triagemate.ai.cost.max-per-decision-usd=0.0001` (very low). Process a decision. | Decision completes with deterministic fallback. Audit row (if written) shows budget exceeded. `/actuator/prometheus` shows `ai_budget_exceeded_total` incremented. |
 
 ### 8.3 — Prompt & Sanitization
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-14 | Include PII-like data (email/phone/card patterns) in payload. | Sensitive fragments masked/redacted before AI invocation |
-| MT-15 | Decision with `reasonCode` → verify prompt classification. | Prompt shows deterministic classification (e.g. `POLICY_REJECTED`), not outcome (`ACCEPT`) |
-| MT-16 | RAG query includes both classification and human-readable reason. | Verify via debug log: query is `"classification: X\nreason: Y"` |
-| MT-17 | Force AI override applied, verify curated explanation. | Decision coherent, curated explanation stores AI classification, reason human-readable |
+| MT-14 | POST a message with payload containing `"Contact john@example.com or call 555-123-4567, card 4111-1111-1111-1111"`. Enable DEBUG logging for `PromptSanitizer`. Process the decision. | Debug logs show sanitized prompt with email/phone/card patterns replaced by `[REDACTED]` or `***`. The raw PII never appears in the prompt sent to Ollama. |
+| MT-15 | Process a decision where the deterministic engine sets `reasonCode=POLICY_REJECTED` but `outcome=ACCEPT`. Enable DEBUG logging for `SpringAiDecisionAdvisor`. | The prompt sent to Ollama contains classification `"POLICY_REJECTED"` (from reasonCode), NOT `"ACCEPT"` (from outcome). This verifies `resolveDeterministicClassification()` priority chain. |
+| MT-16 | Process a decision with RAG enabled. Enable DEBUG logging. Look for the RAG similarity query in logs. | Log shows query in format `"classification: <value>\nreason: <value>"` — not just the outcome. This verifies `buildHistoricalQuery()` produces a semantically rich query. |
+| MT-17 | Process a decision where AI override is applied (confidence ≥ override threshold, classification in allowlist). Query `decision_explanations`. | The curated explanation row stores the **AI classification** (not the original deterministic one). The `human_readable_reason` field contains coherent text from the AI response. |
 
 ### 8.4 — Curation
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-18 | ACCEPT outcome decision. | Row in `decision_explanations` with correct fields, `curated_by=system` |
-| MT-19 | REJECT outcome decision. | Row in `decision_explanations` (same behavior as ACCEPT) |
-| MT-20 | RETRY outcome decision. | No row in `decision_explanations` |
-| MT-21 | DEFER outcome decision. | No row in `decision_explanations` |
-| MT-22 | Same message twice (identical content_hash). | Only one row (dedup via `ON CONFLICT DO NOTHING`) |
-| MT-23 | Generic reason ("unknown", "default", "none", "n/a", empty). | No curation occurs |
-| MT-24 | Payload >500 chars. | `decision_context_summary` truncated to exactly 500 chars |
-| MT-25 | AI override applied. | Curated explanation stores AI classification, not deterministic |
-| MT-26 | Curation DB failure (e.g., temporary unavailability). | Decision still routed to Kafka successfully |
+| MT-18 | Process a decision with outcome=ACCEPT and a meaningful reason (not generic). Query `SELECT * FROM decision_explanations ORDER BY created_at DESC LIMIT 1`. | Row exists with: `classification` matching the decision, `human_readable_reason` populated, `curated_by='system'`, `policy_version` set, `content_hash` non-null. |
+| MT-19 | Process a decision with outcome=REJECT and a meaningful reason. Query `decision_explanations`. | Row exists (same fields as MT-18). REJECT is curated just like ACCEPT. |
+| MT-20 | Process a decision with outcome=RETRY. Query `decision_explanations`. | **No new row.** RETRY outcomes are transient and not curated. |
+| MT-21 | Process a decision with outcome=DEFER. Query `decision_explanations`. | **No new row.** DEFER outcomes are not curated. |
+| MT-22 | Process the exact same message twice (identical payload, same channel). Query `SELECT COUNT(*) FROM decision_explanations WHERE content_hash = '<hash>'`. | Count = **1**. Second insert silently skipped via `ON CONFLICT DO NOTHING`. No error in logs. |
+| MT-23 | Process a decision where the reason is one of: `"unknown"`, `"default"`, `"none"`, `"n/a"`, or empty string `""`. | **No curation row.** Generic reasons are filtered out before curation. Logs may show `"Skipping curation: generic reason"`. |
+| MT-24 | Process a decision with a payload longer than 500 characters. Query `SELECT LENGTH(decision_context_summary) FROM decision_explanations ORDER BY created_at DESC LIMIT 1`. | Length = **exactly 500**. The context summary is truncated, not the full payload. |
+| MT-25 | Process a decision where AI override is applied. Query `decision_explanations`. | The `classification` column contains the **AI-suggested classification**, not the original deterministic classification. |
+| MT-26 | Stop PostgreSQL temporarily (`docker stop postgres`). Process a decision. Restart PostgreSQL. | Decision is still produced and routed to Kafka successfully. Logs show curation failure warning: `"Explanation curation failed, continuing with routing"`. No crash. |
 
 ### 8.5 — Embedding & Cache
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-27 | Trigger reindex. | Embeddings created for all non-archived explanations |
-| MT-28 | Reindex again immediately. | Idempotent: `created=0`, `skipped=N` |
-| MT-29 | Same embedding text requested twice. | Cache hit on second call, `access_count` incremented |
-| MT-30 | Change `triagemate.rag.embedding-model`. Check `isReindexNeeded()`. | Returns `true` |
-| MT-31 | Reindex with new model, then `purgeOldModelEmbeddings()`. | Old model embeddings deleted, new model retained |
-| MT-32 | New explanations curated after reindex. | Not in retrieval results until next reindex (known limitation) |
+| MT-27 | Ensure some curated explanations exist in `decision_explanations`. Call the reindex endpoint/method. Query `SELECT COUNT(*) FROM decision_embeddings`. | Count matches the number of non-archived explanations. Each embedding has a `vector` column with 768 dimensions and the current `embedding_model` value. |
+| MT-28 | Run reindex again immediately after MT-27. Check logs. | Logs show `"Embedding reindex complete"` with `created=0`, `skipped=N` (where N = number of explanations). No duplicate embeddings created. |
+| MT-29 | Enable DEBUG logging. Process two identical embedding requests (same text). Check logs and query `SELECT access_count FROM embedding_cache WHERE content_hash = '<hash>'`. | First call: `"Embedding cache miss"`. Second call: `"Embedding cache hit"`, `access_count=2`. Only one Ollama embedding API call made. |
+| MT-30 | Change `triagemate.rag.embedding-model` to a different value (e.g., `nomic-embed-text-v2`). Call `isReindexNeeded()` or check the reindex status endpoint. | Returns `true`. The system detects model mismatch between config and stored embeddings. |
+| MT-31 | After MT-30, run reindex with the new model. Then call `purgeOldModelEmbeddings()`. Query `SELECT DISTINCT embedding_model FROM decision_embeddings`. | Only the **new model** name appears. Old model embeddings are deleted. |
+| MT-32 | Run reindex. Then process a new decision (creates a new curated explanation). Query retrieval for that explanation's classification. | The new explanation is **not returned** in retrieval results (it has no embedding yet). This is a known V1 limitation — embeddings are batch-created during reindex, not on curation. |
 
 ### 8.6 — Retrieval & Context
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-33 | Similarity query with indexed explanations. | Results ordered by relevance (most similar first) |
-| MT-34 | Archive an explanation (`SET archived_at = NOW()`). | Excluded from retrieval results |
-| MT-35 | Filter by `policyFamily`. | Only matching explanations returned |
-| MT-36 | Set `minQualityScore=0.9`. | Low-quality explanations excluded (default 0.5) |
-| MT-37 | RAG enabled + indexed explanations. | Prompt contains "SIMILAR HISTORICAL DECISIONS:" section |
-| MT-38 | RAG enabled but no explanations indexed. | Prompt proceeds without historical context |
-| MT-39 | RAG disabled. | No historical context in prompt |
-| MT-40 | Ollama down during retrieval. | Advisory proceeds without context, warning logged |
+| MT-33 | Ensure 3+ curated+embedded explanations exist with different classifications. Query retrieval with a text similar to one of them. | Results are ordered by similarity score (highest first). The most semantically similar explanation is first. |
+| MT-34 | Set `archived_at = NOW()` on one explanation: `UPDATE decision_explanations SET archived_at = NOW() WHERE id = <id>`. Run a retrieval query. | The archived explanation does **not** appear in results, even if it's the most similar. |
+| MT-35 | Ensure explanations exist for policy families `"billing"` and `"support"`. Query retrieval with `policyFamily="billing"`. | Only `"billing"` explanations returned. `"support"` explanations excluded regardless of similarity. |
+| MT-36 | Set `minQualityScore=0.9` in retrieval params. Ensure some explanations have `quality_score=0.5` (default). | Low-quality explanations (score < 0.9) are **excluded** from results. |
+| MT-37 | RAG enabled, indexed explanations exist. Process a decision with AI enabled. Enable DEBUG logging for prompt construction. | The prompt sent to Ollama contains a `"SIMILAR HISTORICAL DECISIONS:"` section with 1-3 historical examples including their classification and reason. |
+| MT-38 | RAG enabled but `decision_embeddings` table is empty. Process a decision with AI enabled. | AI advisory proceeds normally. Prompt does **not** contain historical context section. No error — graceful degradation. |
+| MT-39 | Set `triagemate.rag.enabled=false`. Process a decision with AI enabled. Check prompt in DEBUG logs. | Prompt contains **no** historical context section. RAG retrieval is never called. |
+| MT-40 | RAG enabled with indexed explanations. Stop Ollama (`docker stop ollama`). Process a decision. | AI advisory proceeds without historical context (retrieval fails gracefully). Warning logged: embedding/retrieval failure. Decision still produced. |
 
 ### 8.7 — Version Filtering
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-41 | Explanations with versions `1.9.0`, `1.10.0`, `2.0.0`. `minPolicyVersion=1.10.0`. | Numeric ordering respected: `1.9.0` excluded, `1.10.0` and `2.0.0` included |
+| MT-41 | Insert 3 curated explanations with `policy_version` values `1.9.0`, `1.10.0`, `2.0.0`. Embed all three. Query retrieval with `minPolicyVersion=1.10.0`. | Returns `1.10.0` and `2.0.0` only. `1.9.0` is excluded. This verifies **numeric** version comparison (`1.10.0 > 1.9.0`), not lexicographic (which would incorrectly say `1.10.0 < 1.9.0`). |
 
 ### 8.8 — Resilience & Scale
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-42 | Kill Ollama during reindex. | Completes with `failed > 0`, no crash |
-| MT-43 | 100+ rapid decisions. | Concurrent curation handles gracefully, no exceptions |
-| MT-44 | Reindex >1000 explanations. | No OOM (batch pagination), completes in reasonable time |
+| MT-42 | Start reindex with 10+ explanations. Mid-reindex, stop Ollama (`docker stop ollama`). Wait for reindex to finish. Check logs. | Reindex completes (does not crash). Logs show `"Embedding reindex complete"` with `failed > 0`. Successfully embedded items are retained. |
+| MT-43 | Send 100+ messages rapidly via ingest (e.g., `for i in $(seq 1 100); do curl -X POST ...; done`). Monitor triage logs. | All messages processed. Curation handles concurrent inserts gracefully (no constraint violation exceptions, dedup via `ON CONFLICT`). No thread pool exhaustion. |
+| MT-44 | Insert 1000+ curated explanations in `decision_explanations` (via SQL or repeated processing). Run reindex. Monitor memory (`jcmd <pid> GC.heap_info`). | Reindex completes without `OutOfMemoryError`. Batch pagination processes explanations in chunks. Logs show progress. |
 
 ### 8.9 — Database Schema Verification
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-45 | Inspect `decision_explanations`. | Unique index on `content_hash WHERE archived_at IS NULL` exists |
-| MT-46 | Inspect `decision_embeddings`. | `vector(768)` column, FK to `decision_explanations(id)`, HNSW cosine index |
-| MT-47 | Inspect `embedding_cache`. | `UNIQUE(content_hash, embedding_model)` constraint exists |
-| MT-48 | Insert `decision_embedding` with non-existent explanation ID. | FK constraint violation |
+| MT-45 | Run: `\d decision_explanations` in psql (or equivalent). Check indexes. | Unique partial index exists on `content_hash WHERE archived_at IS NULL`. Columns: `id`, `classification`, `human_readable_reason`, `decision_context_summary`, `content_hash`, `policy_version`, `policy_family`, `curated_by`, `quality_score`, `created_at`, `archived_at`. |
+| MT-46 | Run: `\d decision_embeddings` in psql. Check column types, FK, indexes. | Column `embedding` is `vector(768)`. FK `explanation_id → decision_explanations(id)`. HNSW index on `embedding` with `vector_cosine_ops` (m=16, ef_construction=64). |
+| MT-47 | Run: `\d embedding_cache` in psql. Check constraints. | `UNIQUE(content_hash, embedding_model)` constraint exists. Columns include `embedding vector(768)`, `access_count`, `last_accessed_at`. |
+| MT-48 | Run: `INSERT INTO decision_embeddings (explanation_id, embedding, embedding_model) VALUES (999999, '<vector>', 'test')` with a non-existent explanation_id. | `ERROR: insert or update on table "decision_embeddings" violates foreign key constraint`. The FK enforces referential integrity. |
 
 ### 8.10 — Observability
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-49 | Run AI advisory success + error. Query `ai_decision_audit`. | Success row has full metadata, error row has error type/message |
-| MT-50 | Call `/actuator/health` with AI healthy and with circuit open. | Health details expose provider and circuit breaker state |
-| MT-51 | Call `/actuator/prometheus` after running scenarios. | AI metrics present: calls total, latency, fallback, advice accepted/rejected, cost |
-| MT-52 | Structured log: curation event. | `"Decision explanation curated"` with id, decisionId, classification |
-| MT-53 | Structured log: cache hit/miss. | `"Embedding cache hit"` / `"Embedding cache miss"` |
-| MT-54 | Structured log: reindex completion. | `"Embedding reindex complete"` with model, created, skipped, failed |
-| MT-55 | Structured log: curation failure. | `"Explanation curation failed, continuing with routing"` |
-| MT-56 | Full nominal flow (ingest → triage → AI → RAG). | Log volume at INFO level is sustainable without debug |
+| MT-49 | Process one decision successfully with AI (Ollama running). Then stop Ollama and process another. Query `SELECT ai_advice_status, error_type, error_message FROM ai_decision_audit ORDER BY created_at DESC LIMIT 2`. | Row 1 (success): `ai_advice_status` is ACCEPTED/REJECTED/ADVISORY, `error_type` is NULL. Row 2 (error): `error_type` populated (e.g., `TIMEOUT` or `PROVIDER_ERROR`), `error_message` has details. |
+| MT-50 | With AI healthy: `curl http://localhost:8082/actuator/health`. Then trigger circuit open (repeated failures) and call again. | Healthy: response includes `ai` component with `status=UP`, provider name. Circuit open: `ai` component shows `status=DOWN` or degraded, circuit breaker state = `OPEN`. |
+| MT-51 | Run several AI scenarios (success, timeout, budget exceeded). Then `curl http://localhost:8082/actuator/prometheus \| grep ai_`. | Metrics present: `ai_advisory_calls_total`, `ai_advisory_latency_seconds`, `ai_fallback_total`, `ai_advice_accepted_total`, `ai_advice_rejected_total`, `ai_cost_per_decision`. Values reflect the scenarios executed. |
+| MT-52 | Process a decision that triggers curation. Search triage logs for `"Decision explanation curated"`. | Log entry in JSON format contains fields: `explanationId`, `decisionId`, `classification`. Structured (not free-text). |
+| MT-53 | Process two identical embedding requests. Search logs for `"Embedding cache"`. | First request: log shows `"Embedding cache miss"`. Second request: log shows `"Embedding cache hit"`. Both entries include `contentHash` and `model` fields. |
+| MT-54 | Run a reindex. Search logs for `"Embedding reindex complete"`. | Log entry contains: `model`, `created` (count), `skipped` (count), `failed` (count), `durationMs`. |
+| MT-55 | Stop PostgreSQL. Process a decision. Search logs for curation failure. | Log entry: `"Explanation curation failed, continuing with routing"` with exception details. Decision still routed successfully (verified by checking Kafka output topic). |
+| MT-56 | Run the full nominal flow: POST to ingest → Kafka → triage consumer → AI advisory → RAG retrieval → decision → outbox → Kafka. Collect logs at INFO level. | Log output is reasonable volume (not flooding). Key lifecycle events logged: message received, decision started, AI called, decision completed, outbox published. No DEBUG-level noise at INFO. |
 
 ### 8.11 — Regression Sanity
 
 | ID | Test | Expected |
 |----|------|----------|
-| MT-57 | Execute standard phase 9-11 flow (idempotency/outbox/routing). | No behavioral regressions in core deterministic pipeline |
+| MT-57 | With AI and RAG disabled, run the standard flow: POST message → Kafka → triage → decision → outbox → Kafka output. Query `processed_events` and `outbox_events`. Check duplicate handling by sending the same message again. | First message: row in `processed_events`, row in `outbox_events`, decision on Kafka output topic. Second message (duplicate): no new rows (idempotency), no duplicate decision on Kafka. Core deterministic pipeline works identically to pre-AI phases. |
 
 **Total: 57 manual test scenarios across 11 sections.**
 
@@ -297,6 +299,7 @@ Everything needed to deploy V1 for real:
 - Production Spring profiles, externalized secrets, configuration validation
 - Docker Compose production-ready with health/readiness probes
 - Graceful shutdown (drain Kafka consumers, complete in-flight work)
+- Cloud AI provider integration (Anthropic/OpenAI as alternative to local Ollama, hybrid routing by privacy level)
 - Security hardening (HTTPS/TLS, CORS, end-to-end API auth)
 - Performance baseline, alerting thresholds, operational runbook
 

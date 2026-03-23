@@ -2,12 +2,11 @@
 
 ## Purpose
 
-Create a repeatable, structured path to build and evolve microservices (ms1, ms2, …) while:
+Create a repeatable, structured path to build and evolve microservices (ms1, ms2, …) with:
 
-- Refreshing Java fundamentals (Java 8 mindset)
-- Adopting modern Java (10 → 21)
-- Applying real-world Spring Boot best practices
-- Producing AAA-ready, sellable systems, not demos
+- Real-world Spring Boot best practices
+- Production-grade architecture from day one
+- AAA-ready, sellable systems — not demos
 
 This roadmap avoids improvisation: **every service follows the same lifecycle, with increasing sophistication.**
 
@@ -15,55 +14,78 @@ This roadmap avoids improvisation: **every service follows the same lifecycle, w
 
 ## Guiding Principle (IMPORTANT)
 
-> **Learning is not isolated from production work.**
->
-> We build **real systems**, and we learn deeply while building them, even if that slows us down.
->
-> **Correctness, clarity, and architectural discipline are non-negotiable.**
+> We build **real systems** with **correctness, clarity, and architectural discipline** as non-negotiable principles.
 
 ---
 
-## PHASE 0 — Baseline Setup
+## PHASE 0 — Initial Setup
 
 **Applies to every microservice**
 
 ### Objective
 
-Have a clean, predictable starting point for each service.
+Establish the foundational project structure, build tooling, and local development environment.
+
+### Deliverables
+
+- Maven multi-module project (`triagemate-ingest`, `triagemate-triage`, `triagemate-contracts`, `triagemate-test-support`)
+- Docker Compose for local development (PostgreSQL, Kafka, Zookeeper)
+- GitHub Actions CI pipeline (build + test on every push)
+- Spring Boot base configuration (profiles: dev, docker, test)
+- Consistent code style and project conventions
 
 ### Outcome
 
-Service starts, responds, and is debuggable in isolation.
+Every service starts, responds, and is debuggable in isolation. CI is green from day one.
 
 **✅ Status: DONE**
 
 ---
 
-## PHASE 1 — Java Core Refresh (Java 8 mindset)
+## PHASE 1 — Ingest Module in Place
 
 ### Objective
 
-Rebuild strong fundamentals in a modern context.
+Build the HTTP ingestion entry point that normalizes incoming messages and publishes them to Kafka.
+
+### Deliverables
+
+- `triagemate-contracts` module with versioned event envelope (`EventEnvelope<T>`)
+- `InputReceivedV1` DTO (channel, content, metadata)
+- REST endpoint `POST /api/v1/messages` in `triagemate-ingest`
+- Kafka producer publishing `triagemate.ingest.input-received.v1`
+- Request validation and error handling
+- Integration tests (Testcontainers Kafka, end-to-end POST → Kafka)
 
 ### Outcome
 
-Fluent, confident Java core usage.
+Messages enter the system via HTTP and are reliably published to Kafka as versioned events.
 
-**🟡 Status: Practiced and continuously reinforced**
+**✅ Status: DONE**
 
 ---
 
-## PHASE 2 — Modern Java (10 → 21)
+## PHASE 2 — Triage Module in Place
 
 ### Objective
 
-Replace old patterns with modern language features.
+Build the decision engine that consumes ingested events, applies deterministic rules, and produces decision outcomes.
+
+### Deliverables
+
+- Kafka consumer in `triagemate-triage` consuming `triagemate.ingest.input-received.v1`
+- Domain model mapping (event → `DecisionContext`)
+- Deterministic decision logic (`Policy` chain, `DecisionResult`)
+- Decision routing and Kafka producer (`triagemate.triage.decision-made.v1`)
+- Motivation and explainability primitives
+- Error classification (retryable vs non-retryable)
+- End-to-end tests green (local + CI)
 
 ### Outcome
 
-Shorter, safer, more expressive code.
+Complete pipeline: HTTP → Kafka (input-received) → Consumer → Decision → Kafka (decision-made).
 
-**🟡 Status: In use**
+**✅ Status: DONE**
 
 ---
 
@@ -339,7 +361,7 @@ Working AI advisory pipeline with one provider, full auditability, deterministic
 **Key deliverables:**
 - `AiDecisionAdvisor` interface (provider-neutral)
 - `AiAdvisedDecisionService` decorator wrapping existing `DefaultDecisionService`
-- Spring AI integration with one provider (Anthropic Claude)
+- Spring AI integration with one provider (Ollama — local model)
 - Versioned prompt template (classpath resource, hashed)
 - Structured JSON output parsing with schema validation
 - `AiAdviceValidator` — deterministic validation of AI advice
@@ -542,6 +564,7 @@ While earlier phases focus on correctness and architecture, this phase focuses o
 - **Configuration discipline** (production Spring profiles, externalized secrets, configuration validation on startup)
 - **Deployment readiness** (Docker Compose production-ready, health/readiness probes, resource limits)
 - **Graceful lifecycle** (ordered shutdown — drain Kafka consumers, complete in-flight work; startup ordering — DB ready before consumers)
+- **Cloud AI provider integration** (Anthropic Claude or OpenAI as alternative/hybrid to local Ollama, provider routing by privacy level)
 - **Security hardening** (HTTPS/TLS termination, CORS configuration, end-to-end API authentication)
 - **Operational baseline** (performance benchmark, alerting thresholds, operational runbook)
 
@@ -568,14 +591,22 @@ While earlier phases focus on correctness and architecture, this phase focuses o
 - Startup ordering (DB health → Kafka health → consumer start)
 - No partially processed events on restart
 
-#### PHASE 16.4 — Security
+#### PHASE 16.4 — Cloud AI Provider
+
+- Cloud AI integration (Anthropic Claude and/or OpenAI)
+- Hybrid provider routing (local Ollama for sensitive data, cloud for general)
+- Privacy classification per message channel
+- Provider failover (cloud → local fallback)
+- Cost tracking per provider
+
+#### PHASE 16.5 — Security
 
 - HTTPS/TLS termination (reverse proxy or embedded)
 - CORS configuration
 - API authentication end-to-end (ingest → triage if needed)
 - Input validation hardening across both modules
 
-#### PHASE 16.5 — Operational Readiness
+#### PHASE 16.6 — Operational Readiness
 
 - Performance baseline (throughput, latency under load)
 - Alerting thresholds (lag, error rate, circuit breaker state)
