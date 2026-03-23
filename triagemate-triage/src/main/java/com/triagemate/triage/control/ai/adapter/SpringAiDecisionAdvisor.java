@@ -178,13 +178,13 @@ public class SpringAiDecisionAdvisor implements AiDecisionAdvisor {
         String payloadSummary = promptSanitizer.sanitize(
                 context.payload() != null ? context.payload().toString() : ""
         );
-        String deterministicClassification = resolveDeterministicClassification(deterministicResult);
 
         Set<String> allowed = properties.allowedClassifications();
         String classificationRule = allowed.isEmpty()
                 ? "free-form domain label (not restricted)"
                 : "one of: " + String.join(", ", allowed);
 
+        String deterministicClassification = resolveDeterministicClassification(deterministicResult);
         String historicalContext = retrieveHistoricalContext(deterministicResult);
 
         Map<String, String> variables = new HashMap<>();
