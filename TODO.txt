@@ -1,0 +1,14 @@
+Pending to execute 57 manual test defined in docs/coding-process/v1-final-review.md
+
+
+Eliminare riferimenti al ripasso di java vecchio
+
+Test manuale end-to-end. Invio con postman evento su ingest.
+
+Test manuali sulla logica, sovrascrivere decisione o no, confidence, cost guard, policy, drift e qualsiasi cosa.
+
+Policy production grade, in generale application production grade
+
+Test profilo PROD (DOCKER profile?) con Claude as AI provider.
+
+A lot of diagrams

@@ -54,8 +54,14 @@ public class ExplanationCurationService {
     }
 
     public void curateFromDecision(DecisionResult result, DecisionContext<?> context) {
+
+        log.info("Curation entered outcome={} reason={} reasonCode={} decisionId={}",
+                result.outcome(), result.reason(), result.reasonCode(), result.attributes().get("decisionId"));
+
         if (!isCuratable(result)) {
             log.debug("Decision not curatable: outcome={}, reason={}",
+                    result.outcome(), result.reason());
+            log.info("Curation skipped: not curatable outcome={} reason={}",
                     result.outcome(), result.reason());
             return;
         }
@@ -67,6 +73,7 @@ public class ExplanationCurationService {
 
         if (!hasSubstantiveReason(reason)) {
             log.debug("Decision reason not substantive, skipping curation");
+            log.info("Curation skipped: non-substantive reason='{}'", reason);
             return;
         }
 
@@ -74,6 +81,8 @@ public class ExplanationCurationService {
         String contextSummary = buildContextSummary(context);
         String decisionId = resolveDecisionId(result);
 
+        log.info("Curation saving classification={} policyVersion={} contentHash={} decisionId={}",
+                classification, result.policyVersion(), contentHash, decisionId);
         DecisionExplanation explanation = DecisionExplanation.create(
                 decisionId,
                 result.policyVersion(),

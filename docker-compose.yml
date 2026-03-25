@@ -64,7 +64,7 @@ services:
       - "8082:8082"
 
   postgres:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     container_name: triagemate-postgres
     environment:
       POSTGRES_DB: triagemate
