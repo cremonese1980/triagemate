@@ -1,38 +1,45 @@
 # Triagemate Architecture
 
-## Sequence: HTTP → Kafka → Consumer → Kafka
+## Canonical scope (SSOT)
+This architecture summary is aligned to the V1 phase documents from **Phase 6 to Phase 14** (`docs/coding-process/V1/phase-*/*.md`).
+
+## Runtime backbone (implemented core)
+
+### Sequence: HTTP → Kafka → Consumer → DB (idempotency + outbox) → Kafka
 
 ```text
-Client -> Ingest API: POST /api/ingest/messages
+Client -> Ingest API: POST /api/v1/messages
 Ingest API -> Kafka: publish EventEnvelope<InputReceivedV1>
-Kafka -> Triage Consumer: deliver input-received.v1
-Triage Consumer -> DecisionService: decide(DecisionContext)
-DecisionService -> Triage Consumer: DecisionResult
-Triage Consumer -> Kafka: publish EventEnvelope<DecisionMadeV1>
-Triage Consumer -> Kafka: manual ack offset
+Kafka -> Triage Consumer: deliver triagemate.ingest.input-received.v1
+Triage Consumer -> Idempotency Guard (DB): insert/check processed_events(event_id)
+Triage Consumer -> Decision Service: deterministic decisioning
+Decision Service -> Outbox Writer (same TX): store outbox_events(PENDING)
+Triage Consumer -> Kafka consumer offset: manual ack after successful transaction
+Outbox Publisher (async) -> outbox_events: poll PENDING
+Outbox Publisher -> Kafka: publish EventEnvelope<DecisionMadeV1>
+Outbox Publisher -> outbox_events: mark SENT (or retry/FAILED policy)
 ```
 
 ## Event contract
-- Every cross-service message uses `EventEnvelope<T>`.
-- Required decision inputs:
-  - `eventId`
-  - `eventType`
-  - `eventVersion`
-  - `occurredAt`
-  - `trace`
-  - `payload`
-- `trace` carries `requestId`, `correlationId`, `causationId`.
+- Cross-service messaging is versioned through `EventEnvelope<T>`.
+- Envelope fields include: `eventId`, `eventType`, `eventVersion`, `occurredAt`, `trace`, `payload`.
+- `trace` propagates at least `requestId`, `correlationId`, `causationId`.
 
-## Decision pipeline
-1. Orchestration validates envelope presence.
-2. Idempotency guard checks `eventId`.
-3. Context factory maps envelope to `DecisionContext`.
-4. Domain `DecisionService` returns explicit `DecisionResult`.
-5. Router publishes outcome event.
-6. Orchestration records latency metric and acknowledges offset.
+## Deterministic pipeline invariants
+1. Envelope validation at ingress/consumer boundary.
+2. Durable idempotency based on `event_id` persistence (`processed_events`) — not in-memory stopgaps.
+3. Deterministic policy evaluation remains authoritative.
+4. Decision publication uses transactional outbox (no direct dual-write DB+Kafka in decision transaction).
+5. Retry semantics are explicit (retryable vs non-retryable + DLT strategy introduced in Phase 8 hardening).
 
-## Retry semantics
-- Outcome `RETRY` triggers retryable exception.
-- Offset is not acknowledged when retryable exception escapes listener.
-- Duplicate delivery is suppressed via `eventId` guard.
-- Guard currently in-memory (safe for local/dev, replace in prod).
+## AI/RAG positioning (phase-driven)
+- **Phase 12A/12B/12C docs define AI advisory architecture** as deterministic-first (`AI suggests, policy validates, system decides`).
+- **Phase 14 doc defines RAG over curated decision explanations** with pgvector, embedding cache, policy-lineage filtering, and graceful degradation.
+- Architectural rule remains: deterministic path must remain valid even when AI/RAG is unavailable.
+
+## Governance and replay
+- **Phase 13 specification** defines decision artifact persistence + replay/versioning as governance baseline.
+- **Phase 14** depends on Phase 13 artifacts for retrieval quality and policy-aware context.
+
+## Notes on status alignment
+- Earlier architecture text that described an **in-memory idempotency guard as current** is no longer aligned with SSOT phase docs (durable idempotency + outbox are the canonical baseline).
