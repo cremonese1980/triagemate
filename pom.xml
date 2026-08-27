@@ -74,4 +74,37 @@
         </dependencies>
     </dependencyManagement>
 
+    <build>
+        <plugins>
+            <!--
+                Run *IT.java integration tests (Testcontainers) in the integration-test/verify
+                phases. Without this, Surefire's default include patterns skip the IT suffix, so
+                every integration test is silently excluded from `mvnw verify` and CI.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <!--
+                        Run each *IT class in its own JVM. The integration tests rely on
+                        Testcontainers (per-class Kafka, shared Postgres) and Spring context caching;
+                        a fresh fork per class gives each one the clean, isolated environment it is
+                        designed for and avoids cross-class container/context interference.
+                    -->
+                    <reuseForks>false</reuseForks>
+                    <forkCount>1</forkCount>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>integration-tests</id>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
 </project>

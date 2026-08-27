@@ -1,5 +1,16 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.resilience.TransientAiException;
+import com.triagemate.triage.control.ai.resilience.PermanentAiException;
+import com.triagemate.triage.control.ai.resilience.BudgetExceededException;
+import com.triagemate.triage.control.ai.adapter.SpringAiDecisionAdvisor;
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryException;
+
 import com.triagemate.triage.control.decision.*;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -420,13 +431,14 @@ class AiFallbackAndResilienceTest {
             CountingAdvisor advisor = new CountingAdvisor();
             advisor.setAdvice(validAdvice());
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, advisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(advisor, m, cb, noRetry, tinyExecutor),
                     new AiAdviceValidator(properties),
                     stubAudit,
                     new AiCostTracker(properties, meterRegistry),
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry, tinyExecutor, properties
+                    m, properties
             );
 
             DecisionResult result = service.decide(createContext());
@@ -478,14 +490,14 @@ class AiFallbackAndResilienceTest {
             Retry noRetry = RetryRegistry.of(RetryConfig.custom()
                     .maxAttempts(1).build()).retry("timeout-metric");
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, slowAdvisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(slowAdvisor, m, cb, noRetry, Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(shortTimeout),
                     stubAudit,
                     new AiCostTracker(shortTimeout, meterRegistry),
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry, Executors.newSingleThreadExecutor(),
-                    shortTimeout
+                    m, shortTimeout
             );
 
             service.decide(createContext());
@@ -534,13 +546,14 @@ class AiFallbackAndResilienceTest {
             Retry noRetry = RetryRegistry.of(RetryConfig.custom()
                     .maxAttempts(1).build()).retry("budget-metric");
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, advisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(advisor, m, cb, noRetry, Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(tightBudget),
-                    stubAudit, costTracker,
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry, Executors.newSingleThreadExecutor(),
-                    tightBudget
+                    stubAudit,
+                    costTracker,
+                    m, tightBudget
             );
 
             service.decide(createContext());
@@ -586,15 +599,14 @@ class AiFallbackAndResilienceTest {
                     new AiAdvisoryProperties.Validation(0.70, 0.85)
             );
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, slowFailingAdvisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(slowFailingAdvisor, m, cb, noRetry, Executors.newFixedThreadPool(4)),
                     new AiAdviceValidator(shortTimeout),
                     stubAudit,
                     new AiCostTracker(shortTimeout, meterRegistry),
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry,
-                    Executors.newFixedThreadPool(4),
-                    shortTimeout
+                    m, shortTimeout
             );
 
             int threadCount = 8;
@@ -661,13 +673,14 @@ class AiFallbackAndResilienceTest {
             Retry noRetry = RetryRegistry.of(RetryConfig.custom()
                     .maxAttempts(1).build()).retry("mdc-test");
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, mdcCapturingAdvisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(mdcCapturingAdvisor, m, cb, noRetry, executor),
                     new AiAdviceValidator(properties),
                     stubAudit,
                     new AiCostTracker(properties, meterRegistry),
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry, executor, properties
+                    m, properties
             );
 
             // Set MDC on the calling thread
@@ -722,12 +735,14 @@ class AiFallbackAndResilienceTest {
             Retry noRetry = RetryRegistry.of(RetryConfig.custom()
                     .maxAttempts(1).build()).retry("cost-accumulate");
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, advisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(advisor, m, cb, noRetry, Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(costProps),
-                    stubAudit, costTracker,
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry, Executors.newSingleThreadExecutor(), costProps
+                    stubAudit,
+                    costTracker,
+                    m, costProps
             );
 
             // Call 1: budget check → 0.00 + 0.05 = 0.05 < 0.12 → pass, actual cost $0.03
@@ -777,12 +792,14 @@ class AiFallbackAndResilienceTest {
             Retry noRetry = RetryRegistry.of(RetryConfig.custom()
                     .maxAttempts(1).build()).retry("cost-reset");
 
+            AiMetrics m = new AiMetrics(meterRegistry);
             AiAdvisedDecisionService service = new AiAdvisedDecisionService(
-                    stubDelegate, advisor,
+                    stubDelegate,
+                    new AiAdvisoryExecutor(advisor, m, cb, noRetry, Executors.newSingleThreadExecutor()),
                     new AiAdviceValidator(costProps),
-                    stubAudit, costTracker,
-                    new AiMetrics(meterRegistry),
-                    cb, noRetry, Executors.newSingleThreadExecutor(), costProps
+                    stubAudit,
+                    costTracker,
+                    m, costProps
             );
 
             // Call 1: budget check → 0.00 + 0.05 = 0.05 < 0.07 → pass, daily = $0.03
@@ -871,15 +888,14 @@ class AiFallbackAndResilienceTest {
     // ──────────────────────────────────────────────────────────────
 
     private AiAdvisedDecisionService buildService(CountingAdvisor advisor, CircuitBreaker cb, Retry retry) {
+        AiMetrics m = new AiMetrics(meterRegistry);
         return new AiAdvisedDecisionService(
-                stubDelegate, advisor,
+                stubDelegate,
+                new AiAdvisoryExecutor(advisor, m, cb, retry, Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(properties),
                 stubAudit,
                 new AiCostTracker(properties, meterRegistry),
-                new AiMetrics(meterRegistry),
-                cb, retry,
-                Executors.newSingleThreadExecutor(),
-                properties
+                m, properties
         );
     }
 

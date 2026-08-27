@@ -6,21 +6,29 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 @JdbcTest
 @ActiveProfiles("test")
-@Testcontainers
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 public abstract class JdbcIntegrationTestBase {
 
-    @Container
-    protected static PostgreSQLContainer<?> postgres =
-            new PostgreSQLContainer<>("postgres:16-alpine")
+    /**
+     * Singleton container: started once per JVM and shared by every subclass; Testcontainers' Ryuk
+     * reaper stops it at JVM exit. A per-class {@code @Container} would be stopped after each test
+     * class and restarted (on a new port) for the next, but {@code @JdbcTest} contexts are cached and
+     * shared across classes — so the reused context would keep pointing at the dead port
+     * ("connection refused"). {@code @JdbcTest} is transactional, so the shared database stays clean
+     * (each test rolls back).
+     */
+    protected static final PostgreSQLContainer<?> postgres =
+            new PostgreSQLContainer<>("pgvector/pgvector:pg16")
                     .withDatabaseName("triagemate_test")
                     .withUsername("test")
                     .withPassword("test");
+
+    static {
+        postgres.start();
+    }
 
     @DynamicPropertySource
     static void configure(DynamicPropertyRegistry registry) {
