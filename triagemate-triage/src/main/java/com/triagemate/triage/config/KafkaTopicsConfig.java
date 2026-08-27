@@ -7,9 +7,15 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.config.TopicBuilder;
 
+/**
+ * Declares the Kafka topics (and their dead-letter topics) as {@link NewTopic} beans so
+ * {@code KafkaAdmin} creates them on startup. Active in the {@code dev} and {@code docker}
+ * profiles — the environments that run against a broker with auto-topic-creation disabled. Tests
+ * use their own broker setup and do not activate these profiles.
+ */
 @Configuration
-@Profile("dev")
-public class KafkaTopicsDevConfig {
+@Profile({"dev", "docker"})
+public class KafkaTopicsConfig {
 
     @Bean
     public NewTopic inputReceivedTopic(

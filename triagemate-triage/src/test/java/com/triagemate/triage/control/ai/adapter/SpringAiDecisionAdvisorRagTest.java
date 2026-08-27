@@ -51,7 +51,7 @@ class SpringAiDecisionAdvisorRagTest {
         );
 
         RagProperties ragProperties = new RagProperties(
-                true, "nomic-embed-text", 768, 800, 0.5,
+                true, new RagProperties.AutoEmbed(true), "nomic-embed-text", 768, 800, 0.5,
                 new RagProperties.Retrieval(3, 0.7, "2.0.0"),
                 null
         );

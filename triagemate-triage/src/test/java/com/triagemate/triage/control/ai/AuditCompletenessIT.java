@@ -45,7 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * - success row with provider/model/prompt_version/confidence/latency and event/decision correlation
  * - error row with error_type/error_message and event/decision correlation
  */
-@Import({JdbcAiAuditRepository.class, AiAuditService.class})
+@Import({JdbcAiAuditRepository.class, AiAuditService.class, TestMeterRegistryConfig.class})
 class AuditCompletenessIT extends JdbcIntegrationTestBase {
 
     @Autowired

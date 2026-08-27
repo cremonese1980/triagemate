@@ -16,7 +16,10 @@ triagemate:
 
   rag:
     enabled: ${RAG_ENABLED:true}
-    auto-embed: true
+    auto-embed:
+      enabled: ${RAG_AUTO_EMBED_ENABLED:true}
+    admin:
+      enabled: ${RAG_ADMIN_ENABLED:true}
     embedding-model: ${RAG_EMBEDDING_MODEL:nomic-embed-text}
     embedding-dimension: ${RAG_EMBEDDING_DIMENSION:768}
     max-context-summary-length: 500

@@ -44,7 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 2. Budget-exceeded metric is incremented.
  * 3. An error audit row with error_type=BUDGET_EXCEEDED is persisted to the database.
  */
-@Import({JdbcAiAuditRepository.class, AiAuditService.class})
+@Import({JdbcAiAuditRepository.class, AiAuditService.class, TestMeterRegistryConfig.class})
 class BudgetExceededFallbackIT extends JdbcIntegrationTestBase {
 
     @Autowired

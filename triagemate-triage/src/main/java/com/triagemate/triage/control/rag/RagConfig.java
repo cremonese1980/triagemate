@@ -10,12 +10,25 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @Configuration
 @ConditionalOnProperty(name = "triagemate.rag.enabled", havingValue = "true")
 @EnableConfigurationProperties(RagProperties.class)
 public class RagConfig {
+
+    /**
+     * Fails startup fast when RAG is enabled without an {@link EmbeddingModel}, instead of silently
+     * booting a RAG pipeline that can never store or retrieve anything. Declared first so the failure
+     * surfaces before the rest of the RAG beans initialize.
+     */
+    @Bean
+    public RagEmbeddingModelGuard ragEmbeddingModelGuard(
+            ObjectProvider<EmbeddingModel> embeddingModelProvider
+    ) {
+        return new RagEmbeddingModelGuard(embeddingModelProvider);
+    }
 
     @Bean
     public HistoricalContextFormatter historicalContextFormatter() {
@@ -56,8 +69,16 @@ public class RagConfig {
         return new JdbcEmbeddingCacheRepository(jdbcTemplate);
     }
 
+    /**
+     * Depends on the {@link EmbeddingModel} directly rather than via {@code @ConditionalOnBean}:
+     * the model is auto-configured (e.g. Ollama), so its bean definition is registered after this
+     * user configuration is parsed, which means {@code @ConditionalOnBean(EmbeddingModel.class)}
+     * would evaluate to false and silently disable the whole RAG chain even when a model is present.
+     * {@link RagEmbeddingModelGuard} (declared first, enforced via {@code @DependsOn}) already fails
+     * fast when no model is available, so a plain constructor dependency is safe here.
+     */
     @Bean
-    @ConditionalOnBean(EmbeddingModel.class)
+    @DependsOn("ragEmbeddingModelGuard")
     public SpringAiEmbeddingService springAiEmbeddingService(
             EmbeddingModel embeddingModel,
             RagProperties properties

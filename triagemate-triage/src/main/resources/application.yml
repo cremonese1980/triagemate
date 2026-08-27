@@ -20,6 +20,11 @@ spring:
         options:
           model: ${OLLAMA_MODEL:llama3}
           temperature: 0.0
+      embedding:
+        options:
+          # Must stay in sync with triagemate.rag.embedding-model and the vector(768) schema.
+          # Spring AI's Ollama default is mxbai-embed-large (1024-dim), which would not fit.
+          model: ${RAG_EMBEDDING_MODEL:nomic-embed-text}
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
@@ -66,7 +71,8 @@ triagemate:
 
   rag:
     enabled: ${RAG_ENABLED:false}
-    auto-embed: false
+    auto-embed:
+      enabled: ${RAG_AUTO_EMBED_ENABLED:false}
     embedding-model: ${RAG_EMBEDDING_MODEL:nomic-embed-text}
     embedding-dimension: ${RAG_EMBEDDING_DIMENSION:768}
     max-context-summary-length: 500

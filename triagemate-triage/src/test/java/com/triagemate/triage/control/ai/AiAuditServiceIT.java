@@ -21,7 +21,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@Import({JdbcAiAuditRepository.class, AiAuditService.class})
+@Import({JdbcAiAuditRepository.class, AiAuditService.class, TestMeterRegistryConfig.class})
 class AiAuditServiceIT extends JdbcIntegrationTestBase {
 
     @Autowired

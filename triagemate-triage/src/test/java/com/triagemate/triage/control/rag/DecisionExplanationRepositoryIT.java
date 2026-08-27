@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Instant;
@@ -13,7 +12,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Import(JdbcDecisionExplanationRepository.class)
 class DecisionExplanationRepositoryIT extends JdbcIntegrationTestBase {
@@ -76,10 +74,19 @@ class DecisionExplanationRepositoryIT extends JdbcIntegrationTestBase {
 
     @Test
     void uniqueConstraintPreventsActiveDuplicates() {
-        repository.save(explanation("duplicate-hash"));
+        long firstId = repository.save(explanation("duplicate-hash"));
+        assertThat(firstId).isPositive();
 
-        assertThatThrownBy(() -> repository.save(explanation("duplicate-hash")))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        // Partial unique index on content_hash WHERE archived_at IS NULL, combined with the
+        // repository's ON CONFLICT DO NOTHING: the duplicate active insert is a no-op that returns
+        // the sentinel id (-1) and leaves exactly one active row.
+        long secondId = repository.save(explanation("duplicate-hash"));
+        assertThat(secondId).isEqualTo(-1);
+
+        Integer activeRows = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM decision_explanations WHERE content_hash = ? AND archived_at IS NULL",
+                Integer.class, "duplicate-hash");
+        assertThat(activeRows).isEqualTo(1);
     }
 
     @Test

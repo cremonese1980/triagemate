@@ -2,8 +2,9 @@ package com.triagemate.triage.control.rag;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.Instant;
 import java.util.List;
@@ -30,8 +31,11 @@ public class EmbeddingGenerationListener {
         this.textPreparer = textPreparer;
     }
 
+    // AFTER_COMMIT: the explanation is curated inside the consumer's transaction, so the row is only
+    // visible to this async listener's own connection once that transaction has committed. Firing on
+    // publish (plain @EventListener) races the commit and finds no row.
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onExplanationCurated(ExplanationCuratedEvent event) {
         try {
             DecisionExplanation explanation = explanationRepo.findById(event.explanationId())

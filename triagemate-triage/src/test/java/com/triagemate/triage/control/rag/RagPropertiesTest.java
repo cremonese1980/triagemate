@@ -8,9 +8,11 @@ class RagPropertiesTest {
 
     @Test
     void defaultValues() {
-        RagProperties props = new RagProperties(false, null, 0, 0, 0.0, null, null);
+        RagProperties props = new RagProperties(false, null, null, 0, 0, 0.0, null, null);
 
         assertFalse(props.enabled());
+        assertNotNull(props.autoEmbed());
+        assertFalse(props.autoEmbed().enabled());
         assertEquals("nomic-embed-text", props.embeddingModel());
         assertEquals(768, props.embeddingDimension());
         assertEquals(500, props.maxContextSummaryLength());
@@ -27,9 +29,11 @@ class RagPropertiesTest {
     void customValues() {
         RagProperties.Retrieval retrieval = new RagProperties.Retrieval(5, 0.7, "2.0.0");
         RagProperties.Cache cache = new RagProperties.Cache(5000);
-        RagProperties props = new RagProperties(true, "text-embedding-3-small", 1536, 800, 0.7, retrieval, cache);
+        RagProperties.AutoEmbed autoEmbed = new RagProperties.AutoEmbed(true);
+        RagProperties props = new RagProperties(true, autoEmbed, "text-embedding-3-small", 1536, 800, 0.7, retrieval, cache);
 
         assertTrue(props.enabled());
+        assertTrue(props.autoEmbed().enabled());
         assertEquals("text-embedding-3-small", props.embeddingModel());
         assertEquals(1536, props.embeddingDimension());
         assertEquals(800, props.maxContextSummaryLength());

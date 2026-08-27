@@ -7,6 +7,7 @@ import java.util.Objects;
 @ConfigurationProperties(prefix = "triagemate.rag")
 public record RagProperties(
         boolean enabled,
+        AutoEmbed autoEmbed,
         String embeddingModel,
         int embeddingDimension,
         int maxContextSummaryLength,
@@ -14,6 +15,14 @@ public record RagProperties(
         Retrieval retrieval,
         Cache cache
 ) {
+
+    /**
+     * Controls the synchronous, event-driven write path that embeds explanations as soon as they
+     * are curated. Bound from {@code triagemate.rag.auto-embed.enabled}; when disabled, embeddings
+     * are only produced by an explicit reindex.
+     */
+    public record AutoEmbed(boolean enabled) {
+    }
 
     public record Retrieval(int topK, double minQualityScore, String minPolicyVersion) {
         public Retrieval {
@@ -29,6 +38,7 @@ public record RagProperties(
     }
 
     public RagProperties {
+        if (autoEmbed == null) autoEmbed = new AutoEmbed(false);
         embeddingModel = Objects.requireNonNullElse(embeddingModel, "nomic-embed-text");
         if (embeddingDimension <= 0) embeddingDimension = 768;
         if (maxContextSummaryLength <= 0) maxContextSummaryLength = 500;

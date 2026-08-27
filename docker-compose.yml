@@ -29,39 +29,14 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      # Topics are created explicitly by triage (KafkaTopicsConfig) in the docker profile.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-
-  ingest:
-    image: maven:3.9.9-eclipse-temurin-21
-    container_name: triagemate-ingest
-    depends_on:
-      - kafka
-    working_dir: /workspace
-    volumes:
-      - ./:/workspace
-      - m2-cache:/root/.m2
-    command: ["mvn", "-pl", "triagemate-ingest", "spring-boot:run"]
-    environment:
-      SPRING_PROFILES_ACTIVE: docker
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-    ports:
-      - "8081:8081"
-
-  triage:
-    image: maven:3.9.9-eclipse-temurin-21
-    container_name: triagemate-triage
-    depends_on:
-      - kafka
-    working_dir: /workspace
-    volumes:
-      - ./:/workspace
-      - m2-cache:/root/.m2
-    command: ["mvn", "-pl", "triagemate-triage", "spring-boot:run"]
-    environment:
-      SPRING_PROFILES_ACTIVE: docker
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-    ports:
-      - "8082:8082"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -74,6 +49,50 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triagemate -d triagemate"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  ingest:
+    image: maven:3.9.9-eclipse-temurin-21
+    container_name: triagemate-ingest
+    depends_on:
+      kafka:
+        condition: service_healthy
+    working_dir: /workspace
+    volumes:
+      - ./:/workspace
+      - m2-cache:/root/.m2
+    command: ["mvn", "-pl", "triagemate-ingest", "spring-boot:run"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
+  triage:
+    image: maven:3.9.9-eclipse-temurin-21
+    container_name: triagemate-triage
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    working_dir: /workspace
+    volumes:
+      - ./:/workspace
+      - m2-cache:/root/.m2
+    command: ["mvn", "-pl", "triagemate-triage", "spring-boot:run"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8082:8082"
     restart: unless-stopped
 
 volumes:

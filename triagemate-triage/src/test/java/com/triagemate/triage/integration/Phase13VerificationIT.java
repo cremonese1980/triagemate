@@ -133,7 +133,9 @@ class Phase13VerificationIT extends KafkaIntegrationTestBase {
                 decision.getDecisionId().toString()
         );
 
-        assertThat(payload).contains("\"policyVersion\":\"1.0.0\"");
+        // payload::text comes from Postgres JSONB, which renders a space after each colon; compare
+        // whitespace-insensitively so the assertion does not depend on the JSONB pretty-printing.
+        assertThat(payload.replaceAll("\\s", "")).contains("\"policyVersion\":\"1.0.0\"");
         assertThat(decisionRecordRepository.findByEventId(eventId)).contains(decision);
     }
 

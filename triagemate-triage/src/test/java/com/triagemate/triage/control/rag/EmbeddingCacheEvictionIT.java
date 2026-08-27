@@ -4,7 +4,6 @@ import com.triagemate.testsupport.JdbcIntegrationTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.sql.Timestamp;
@@ -13,7 +12,6 @@ import java.time.temporal.ChronoUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@Import(EmbeddingCacheEvictionIT.class)
 class EmbeddingCacheEvictionIT extends JdbcIntegrationTestBase {
 
     @Autowired
