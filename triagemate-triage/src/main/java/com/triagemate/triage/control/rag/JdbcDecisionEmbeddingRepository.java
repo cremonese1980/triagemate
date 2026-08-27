@@ -19,22 +19,35 @@ public class JdbcDecisionEmbeddingRepository implements DecisionEmbeddingReposit
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /**
+     * Idempotent per (explanation, model): a concurrent reindex or the async auto-embed listener
+     * may race a check-then-insert, so the insert is conflict-safe on the unique index
+     * {@code ux_embeddings_explanation_model} (V11) and the existing row's id is returned instead
+     * of a duplicate. The FIRST writer's vector wins; a later re-embedding of the same pair is a
+     * no-op (re-embed by deleting the row, not by inserting over it).
+     */
     @Override
     public long save(DecisionEmbedding embedding) {
         String sql = """
                 INSERT INTO decision_embeddings
                     (decision_explanation_id, embedding, embedding_model, created_at)
                 VALUES (?, ?::vector, ?, NOW())
+                ON CONFLICT (decision_explanation_id, embedding_model) DO NOTHING
                 RETURNING id
                 """;
 
-        Long id = jdbcTemplate.queryForObject(sql, Long.class,
+        List<Long> inserted = jdbcTemplate.query(sql, (rs, i) -> rs.getLong("id"),
                 embedding.decisionExplanationId(),
                 toVectorLiteral(embedding.embedding()),
                 embedding.embeddingModel()
         );
-
-        return id != null ? id : -1;
+        if (!inserted.isEmpty()) {
+            return inserted.getFirst();
+        }
+        Long existing = jdbcTemplate.queryForObject(
+                "SELECT id FROM decision_embeddings WHERE decision_explanation_id = ? AND embedding_model = ?",
+                Long.class, embedding.decisionExplanationId(), embedding.embeddingModel());
+        return existing != null ? existing : -1;
     }
 
     @Override

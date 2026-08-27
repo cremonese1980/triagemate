@@ -59,6 +59,24 @@ class DecisionEmbeddingRepositoryIT extends JdbcIntegrationTestBase {
     }
 
     @Test
+    void saveIsIdempotentPerExplanationAndModel() {
+        float[] first = generateVector(768, 0.1f);
+        float[] second = generateVector(768, 0.9f);
+
+        long id1 = repository.save(DecisionEmbedding.create(explanationId, first, "nomic-embed-text"));
+        long id2 = repository.save(DecisionEmbedding.create(explanationId, second, "nomic-embed-text"));
+
+        assertThat(id2).isEqualTo(id1);
+        Integer rows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM decision_embeddings WHERE decision_explanation_id = ? AND embedding_model = ?",
+                Integer.class, explanationId, "nomic-embed-text");
+        assertThat(rows).isEqualTo(1);
+        // first writer wins: the stored vector is the original one
+        assertThat(repository.findByExplanationId(explanationId).orElseThrow().embedding()[0])
+                .isEqualTo(first[0]);
+    }
+
+    @Test
     void findByExplanationIdReturnsEmptyWhenNotFound() {
         Optional<DecisionEmbedding> found = repository.findByExplanationId(99999L);
         assertThat(found).isEmpty();
