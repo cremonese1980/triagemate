@@ -1,7 +1,7 @@
 # TriageMate V1 — Final Review
 
 **Date:** 2026-03-23
-**Reviewers:** Claude Opus 4.6, GPT-5.2-Codex (independent reviews consolidated)
+**Reviewers:** two independent automated code reviews, consolidated
 **Scope:** Phases 6–14 (complete V1 implementation)
 **Overall Rating:** 8/10 — Production-ready architecture with targeted hardening completed
 
@@ -79,8 +79,8 @@ HTTP → triagemate-ingest → Kafka → triagemate-triage → Decision → Kafk
 
 | # | Bug | Reviewer | Status |
 |---|-----|----------|--------|
-| 1 | Prompt uses `outcome` instead of deterministic classification | GPT-Codex | FIXED |
-| 2 | RAG query not semantically rich | GPT-Codex | FIXED |
+| 1 | Prompt uses `outcome` instead of deterministic classification | review B | FIXED |
+| 2 | RAG query not semantically rich | review B | FIXED |
 | 3 | Curation IT coverage thin (2 tests) | Both | FIXED (expanded to 6) |
 
 **Total: 16 bugs identified, 16 fixed.** Zero known open bugs.
@@ -306,4 +306,4 @@ Everything needed to deploy V1 for real:
 ---
 
 *This document supersedes all previous review and improvement plan files.*
-*Sources consolidated: unified-review.md, improvement-plan.md, phase12A-claude-review.md, phase12A-verification-report.md, phase12-manual-test-checklist.md, phase14-review.md, phase14-gpt-review.md*
+*Sources consolidated: unified-review.md, improvement-plan.md, phase12A-review.md, phase12A-verification-report.md, phase12-manual-test-checklist.md, phase14-review.md, phase14-gpt-review.md*
