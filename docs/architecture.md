@@ -8,7 +8,7 @@ This architecture summary is aligned to the V1 phase documents from **Phase 6 to
 ### Sequence: HTTP → Kafka → Consumer → DB (idempotency + outbox) → Kafka
 
 ```text
-Client -> Ingest API: POST /api/v1/messages
+Client -> Ingest API: POST /api/ingest/messages
 Ingest API -> Kafka: publish EventEnvelope<InputReceivedV1>
 Kafka -> Triage Consumer: deliver triagemate.ingest.input-received.v1
 Triage Consumer -> Idempotency Guard (DB): insert/check processed_events(event_id)

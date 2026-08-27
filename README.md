@@ -117,17 +117,18 @@ curl -s -X POST http://localhost:8081/api/ingest/messages \
 
 Then look at `decisions` and `ai_decision_audit` in Postgres, or replay the decision. The full
 walkthrough — including local Ollama models for the AI and embedding layers, the audit trail and
-the RAG write path — is in [DEMO.md](DEMO.md). Without Ollama the system runs deterministic-only
-(`AI_ENABLED=false`, `RAG_ENABLED=false` are the defaults).
+the RAG write path — is in [DEMO.md](DEMO.md). The `dev` profile turns AI and RAG **on** (Ollama expected); to run the same quick start
+deterministic-only without Ollama, export `AI_ENABLED=false RAG_ENABLED=false` before
+starting triage (they are the defaults of the base profile, not of `dev`).
 
 ## Tests
 
 ```bash
-./mvnw -B test                       # unit + Testcontainers integration tests (Docker required)
-./mvnw -pl triagemate-triage test
+./mvnw -B test                       # unit tests
+./mvnw -B verify                     # unit + Failsafe integration tests (Testcontainers, Docker required)
 ```
 
-CI runs the full suite per module on every push and pull request (GitHub Actions + Qodana).
+CI runs `verify` per module (unit + integration tests) on every push and pull request (GitHub Actions + Qodana).
 
 ## Documentation
 
