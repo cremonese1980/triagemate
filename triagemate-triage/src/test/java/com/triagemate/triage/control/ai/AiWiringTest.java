@@ -1,5 +1,8 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.resilience.AiExecutorConfig;
+import com.triagemate.triage.control.ai.resilience.AiResilienceConfig;
+
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;

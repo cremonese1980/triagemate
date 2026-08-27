@@ -1,3 +1,9 @@
+spring:
+  kafka:
+    # Host-run apps reach the broker through the EXTERNAL listener (advertised as localhost:29092);
+    # the INTERNAL listener on 9092 advertises kafka:9092, which is unresolvable from the host.
+    bootstrap-servers: localhost:29092
+
 logging:
   pattern:
     console: "%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"

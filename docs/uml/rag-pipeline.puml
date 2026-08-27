@@ -1,0 +1,135 @@
+@startuml rag-pipeline
+!theme plain
+title TriageMate V1 — RAG Pipeline (Curation + Embedding + Retrieval)
+
+== WRITE PATH: Decision → Curated Explanation → Embedding ==
+
+participant "DecisionRouter" as router
+participant "ExplanationCurationService" as curation
+participant "ContentHasher" as hasher
+participant "PolicyFamilyProvider" as policy
+database "decision_explanations" as db_expl
+participant "ApplicationEventPublisher" as events
+participant "EmbeddingGenerationListener" as listener
+participant "CachedEmbeddingService" as cached
+participant "EmbeddingTextPreparer" as preparer
+database "embedding_cache" as db_cache
+participant "EmbeddingService\n(Ollama)" as embed_svc
+database "decision_embeddings\n(pgvector)" as db_emb
+
+router -> curation : curateFromDecision(result, context)
+activate curation
+
+curation -> curation : check outcome\n(only ACCEPT or REJECT)
+alt outcome is RETRY or DEFER
+    curation --> router : skip (not curatable)
+end
+
+curation -> curation : check reason is substantive\n(reject: "unknown", "default",\n"none", "n/a", empty)
+alt generic reason
+    curation --> router : skip (not informative)
+end
+
+curation -> curation : resolve classification\n(prefer aiSuggestedClassification\nif aiOverrideApplied, else reasonCode)
+
+curation -> curation : truncate context summary\nto 500 characters
+
+curation -> hasher : computeHash(classification + reason + outcome)
+hasher --> curation : SHA-256 content_hash
+
+curation -> policy : currentFamily()
+policy --> curation : "basic-triage"
+
+curation -> db_expl : INSERT INTO decision_explanations\n(decision_id, classification, outcome,\ndecision_reason, decision_context_summary,\ncontent_hash, policy_family, policy_version,\nquality_score=0.5, curated_by='system')\nON CONFLICT (content_hash) DO NOTHING
+note right of db_expl
+  Deduplication: unique index
+  on content_hash WHERE
+  archived_at IS NULL
+end note
+
+curation -> events : publishEvent(ExplanationCuratedEvent)
+deactivate curation
+
+events -> listener : onExplanationCurated(event)
+activate listener
+
+listener -> preparer : prepare(reason, classification, contextSummary)
+preparer --> listener : "classification: X\nreason: Y\ncontext: Z"
+
+listener -> cached : generateEmbedding(text)
+activate cached
+
+cached -> hasher : computeHash(text)
+hasher --> cached : content_hash
+
+cached -> db_cache : findByContentHashAndModel(\ncontent_hash, "nomic-embed-text")
+alt cache HIT
+    db_cache --> cached : cached embedding (float[768])
+    cached -> db_cache : UPDATE access_count += 1,\nlast_accessed_at = NOW()
+    cached --> listener : float[768]
+else cache MISS
+    cached -> embed_svc : generateEmbedding(text)
+    embed_svc --> cached : float[768]
+    cached -> db_cache : INSERT INTO embedding_cache\n(content_hash, embedding_vector,\nembedding_model, dimension=768)
+    cached --> listener : float[768]
+end
+deactivate cached
+
+listener -> db_emb : INSERT INTO decision_embeddings\n(decision_explanation_id, embedding,\nembedding_model="nomic-embed-text")
+deactivate listener
+
+|||
+
+== READ PATH: AI Advisory → RAG Retrieval → Context Injection ==
+
+participant "SpringAiDecisionAdvisor" as advisor
+participant "DefaultDecisionMemoryService" as memory
+participant "HistoricalContextFormatter" as formatter
+
+advisor -> advisor : buildHistoricalQuery(deterministicResult)\n"classification: POLICY_REJECTED\nreason: Human readable reason"
+
+advisor -> memory : findSimilarDecisions(query, topK=3, filters)
+activate memory
+
+note right of memory
+  RetrievalFilters:
+  - policyFamily: "basic-triage"
+  - minQualityScore: 0.7
+  - minPolicyVersion: "2.0.0"
+end note
+
+memory -> cached : generateEmbedding(query)
+cached --> memory : queryVector (float[768])
+
+memory -> db_emb : findSimilarWithFilters(\nqueryVector, model, topK=3, filters)
+note right of db_emb
+  SQL: WITH ranked AS (
+    SELECT de.*, e.embedding <=> ?::vector AS distance
+    FROM decision_embeddings e
+    JOIN decision_explanations de ON ...
+    WHERE de.archived_at IS NULL
+      AND de.embedding_model = ?
+      AND de.policy_family = ?
+      AND de.quality_score >= ?
+      AND string_to_array(de.policy_version, '.')::int[]
+          >= string_to_array(?, '.')::int[]
+    ORDER BY distance ASC
+    LIMIT ?
+  ) SELECT *, 1.0 - distance AS similarity FROM ranked
+end note
+
+db_emb --> memory : List<DecisionExplanationContext>\n(id, classification, outcome, reason,\ncontext, policyVersion, policyFamily,\nqualityScore, similarityScore)
+deactivate memory
+
+advisor -> formatter : format(similar)
+activate formatter
+alt results not empty
+    formatter --> advisor : """SIMILAR HISTORICAL DECISIONS:\n\n---\n[1] Classification: X | Outcome: Y\nReason: ...\nContext: ...\nPolicy: family/version | Quality: 0.9\nSimilarity: 0.87\n---\n..."""
+else no results
+    formatter --> advisor : "" (empty string)
+end
+deactivate formatter
+
+advisor -> advisor : inject into prompt\nvariables.put("historicalContext", formatted)
+
+@enduml

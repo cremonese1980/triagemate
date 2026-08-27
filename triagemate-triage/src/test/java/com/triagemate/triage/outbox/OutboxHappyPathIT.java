@@ -85,6 +85,11 @@ class OutboxHappyPathIT extends KafkaIntegrationTestBase {
                     assertThat(count).isEqualTo(1);
                 });
 
+        // The decision was persisted in the same transaction as processed_events; its id is the
+        // outbox aggregate_id (a random UUID), so resolve it via the event id.
+        String decisionId = jdbcTemplate.queryForObject(
+                "select decision_id from decisions where event_id = ?", String.class, eventId);
+
         // Assert outbox status = PUBLISHED + lock released + published_at set
         Awaitility.await()
                 .atMost(Duration.ofSeconds(10))
@@ -92,7 +97,7 @@ class OutboxHappyPathIT extends KafkaIntegrationTestBase {
 
                     Map<String, Object> row = jdbcTemplate.queryForMap(
                             "select status, published_at, lock_owner, locked_until from outbox_events where aggregate_id = ?",
-                            inputId
+                            decisionId
                     );
 
                     assertThat(row.get("status")).isEqualTo("PUBLISHED");

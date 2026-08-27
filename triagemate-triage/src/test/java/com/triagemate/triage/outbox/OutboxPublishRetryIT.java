@@ -85,13 +85,19 @@ class OutboxPublishRetryIT extends KafkaIntegrationTestBase {
                 .untilAsserted(() -> {
 
                     Integer count = jdbcTemplate.queryForObject(
-                            "select count(*) from outbox_events where aggregate_id = ?",
+                            "select count(*) from outbox_events o "
+                                    + "join decisions d on o.aggregate_id = d.decision_id::text "
+                                    + "where d.event_id = ?",
                             Integer.class,
-                            inputId
+                            eventId
                     );
 
                     assertThat(count).isEqualTo(1);
                 });
+
+        // The outbox aggregate_id is the persisted decision id (a random UUID); resolve it via event id.
+        String decisionId = jdbcTemplate.queryForObject(
+                "select decision_id from decisions where event_id = ?", String.class, eventId);
 
         // Forza esecuzione publisher (senza aspettare scheduler)
         outboxPublisher.poll();
@@ -104,7 +110,7 @@ class OutboxPublishRetryIT extends KafkaIntegrationTestBase {
                     Map<String, Object> row = jdbcTemplate.queryForMap(
                             "select status, publish_attempts, next_attempt_at, created_at, lock_owner, locked_until, last_error " +
                                     "from outbox_events where aggregate_id = ?",
-                            inputId
+                            decisionId
                     );
 
                     assertThat(row.get("status")).isEqualTo("PENDING");

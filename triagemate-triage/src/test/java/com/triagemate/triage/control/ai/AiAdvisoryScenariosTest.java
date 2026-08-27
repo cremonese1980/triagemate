@@ -1,5 +1,17 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.resilience.AiAdvisoryExecutor;
+
+import com.triagemate.triage.control.ai.metrics.AiCostTracker;
+import com.triagemate.triage.control.ai.metrics.AiMetrics;
+import com.triagemate.triage.control.ai.adapter.AiResponseParser;
+import com.triagemate.triage.control.ai.adapter.PromptTemplateService;
+import com.triagemate.triage.control.ai.adapter.PromptSanitizer;
+import com.triagemate.triage.control.ai.adapter.SpringAiDecisionAdvisor;
+import com.triagemate.triage.control.ai.resilience.TransientAiException;
+import com.triagemate.triage.control.ai.resilience.PermanentAiException;
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionOutcome;
@@ -76,6 +88,7 @@ class AiAdvisoryScenariosTest {
                 new AiAdvisoryProperties.Validation(0.70, 0.85)
         );
 
+        AiMetrics m = new AiMetrics(new SimpleMeterRegistry());
         AiAdvisedDecisionService service = new AiAdvisedDecisionService(
                 context -> DecisionResult.of(
                         DecisionOutcome.ACCEPT,
@@ -84,7 +97,7 @@ class AiAdvisoryScenariosTest {
                         ReasonCode.ACCEPTED_BY_DEFAULT,
                         "All policies passed"
                 ),
-                (context, deterministicResult) -> {
+                new AiAdvisoryExecutor((context, deterministicResult) -> {
                     try {
                         Thread.sleep(500);
                     } catch (InterruptedException e) {
@@ -95,15 +108,11 @@ class AiAdvisoryScenariosTest {
                             "test", "model", "v1", "1.0.1", "hash",
                             0, 0, 0.0, 500
                     );
-                },
+                }, m, CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("timeout-scenario"), RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("timeout-scenario"), Executors.newSingleThreadExecutor()),
                 new AiAdviceValidator(timeoutProperties),
                 new TestAiAuditService(),
                 new AiCostTracker(timeoutProperties, new SimpleMeterRegistry()),
-                new AiMetrics(new SimpleMeterRegistry()),
-                CircuitBreakerRegistry.of(CircuitBreakerConfig.ofDefaults()).circuitBreaker("timeout-scenario"),
-                RetryRegistry.of(RetryConfig.custom().maxAttempts(1).build()).retry("timeout-scenario"),
-                Executors.newSingleThreadExecutor(),
-                timeoutProperties
+                m, timeoutProperties
         );
 
         DecisionResult result = service.decide(testContext());

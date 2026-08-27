@@ -7,10 +7,8 @@ spring:
   kafka:
     bootstrap-servers: kafka:9092
 
-triagemate:
-  kafka:
-    topics:
-      input-received-v1: triagemate.ingest.input-received.v1
+# Topic names come from the base application.yml (triagemate.kafka.topics.*) and are created
+# on startup by KafkaTopicsConfig, which is active in the docker profile.
 
 management:
   endpoints:

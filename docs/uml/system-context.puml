@@ -1,0 +1,81 @@
+@startuml system-context
+!theme plain
+title TriageMate V1 — System Context
+
+skinparam rectangle {
+    BackgroundColor<<module>> #E8F4FD
+    BackgroundColor<<infra>> #FFF3E0
+    BackgroundColor<<external>> #F3E5F5
+    BackgroundColor<<db_group>> #E8F5E9
+}
+
+actor "Client\n(API Consumer)" as client
+
+rectangle "triagemate-ingest\n:8081" <<module>> {
+    component "IngestController\nPOST /api/ingest/messages" as api
+    component "KafkaIngestEventPublisher" as pub
+    component "RequestIdFilter\n(MDC correlation)" as filter
+}
+
+rectangle "triagemate-triage\n:8082" <<module>> {
+    component "InputReceivedConsumer\n(@KafkaListener)" as consumer
+    component "EventIdIdempotencyGuard\n(DB-backed dedup)" as guard
+    component "DecisionService\n(deterministic + AI)" as decision
+    component "AiAdvisoryExecutor\n(CB + retry + timeout)" as ai
+    component "DecisionRouter\n(persist + curate + outbox)" as router
+    component "OutboxPublisher\n(polling, async)" as outbox
+}
+
+rectangle "Kafka" <<infra>> {
+    queue "input-received-v1" as topic_in
+    queue "decision-made-v1" as topic_out
+}
+
+database "PostgreSQL 16" <<db_group>> {
+    storage "processed_events\n(idempotency)" as db_idem
+    storage "decisions\n(decision records)" as db_dec
+    storage "outbox_events\n(transactional outbox)" as db_outbox
+    storage "ai_decision_audit\n(AI traceability)" as db_audit
+    storage "decision_explanations\n(RAG curation)" as db_expl
+    storage "decision_embeddings\n(pgvector)" as db_emb
+    storage "embedding_cache\n(LRU cache)" as db_cache
+}
+
+rectangle "Ollama\n(local AI)" <<external>> as ollama
+
+client --> api : HTTP POST\n(JSON + X-Request-Id)
+api --> filter
+filter --> pub
+pub --> topic_in : EventEnvelope<InputReceivedV1>
+
+topic_in --> consumer
+consumer --> guard
+guard --> db_idem : INSERT ON CONFLICT
+consumer --> decision
+decision --> ai
+ai --> ollama : ChatClient\n(prompt + context)
+decision --> router
+router --> db_dec : persist decision
+router --> db_expl : curate explanation
+router --> db_outbox : INSERT (atomic)
+router ..> db_emb : async embedding
+router ..> db_cache : cache lookup
+
+db_audit <.. ai : audit trail
+
+outbox --> db_outbox : poll PENDING
+outbox --> topic_out : publish decision
+
+note right of consumer
+  @Transactional boundary:
+  idempotency + decision +
+  routing + outbox INSERT
+  in single transaction
+end note
+
+note bottom of outbox
+  Async polling loop
+  (outside @Transactional)
+  with exponential backoff
+end note
+@enduml

@@ -1,5 +1,7 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.metrics.AiHealthIndicator;
+
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;

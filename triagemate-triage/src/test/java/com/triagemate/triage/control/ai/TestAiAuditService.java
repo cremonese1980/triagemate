@@ -1,5 +1,7 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionResult;
 
