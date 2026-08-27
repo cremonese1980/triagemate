@@ -1,0 +1,153 @@
+@startuml database-erd
+!theme plain
+title TriageMate V1 — Database Schema (PostgreSQL 16 + pgvector)
+
+skinparam linetype ortho
+
+entity "processed_events" as pe {
+    * id : BIGSERIAL <<PK>>
+    --
+    * event_id : VARCHAR(255) <<UNIQUE>>
+    * processed_at : TIMESTAMPTZ [DEFAULT NOW()]
+}
+
+entity "decisions" as dec {
+    * decision_id : UUID <<PK>>
+    --
+    * event_id : VARCHAR(255) <<FK>>
+    * policy_version : VARCHAR(50)
+    * outcome : VARCHAR(50)
+    reason_code : VARCHAR(100)
+    human_readable_reason : TEXT
+    * input_snapshot : JSONB
+    attributes_snapshot : JSONB
+    * created_at : TIMESTAMPTZ
+    --
+    idx: event_id
+    idx: policy_version
+    idx: created_at
+}
+
+entity "outbox_events" as outbox {
+    * id : UUID <<PK>>
+    --
+    * aggregate_type : TEXT
+    * aggregate_id : TEXT
+    * event_type : TEXT
+    * payload : JSONB
+    * status : TEXT [PENDING|PUBLISHED|FAILED]
+    * publish_attempts : INT [DEFAULT 0]
+    * next_attempt_at : TIMESTAMPTZ [DEFAULT NOW()]
+    * created_at : TIMESTAMPTZ [DEFAULT NOW()]
+    published_at : TIMESTAMPTZ
+    lock_owner : TEXT
+    locked_until : TIMESTAMPTZ
+    last_error : TEXT
+    --
+    idx: (status, next_attempt_at) WHERE status='PENDING'
+    idx: locked_until
+    idx: (aggregate_type, aggregate_id)
+}
+
+entity "ai_decision_audit" as audit {
+    * id : BIGSERIAL <<PK>>
+    --
+    * decision_id : VARCHAR(255)
+    * event_id : VARCHAR(255)
+    provider : VARCHAR(50)
+    model : VARCHAR(100)
+    model_version : VARCHAR(100)
+    prompt_version : VARCHAR(50)
+    prompt_hash : VARCHAR(64)
+    confidence : DOUBLE PRECISION
+    suggested_classification : VARCHAR(100)
+    recommends_override : BOOLEAN
+    reasoning : TEXT
+    accepted_by_validator : BOOLEAN
+    rejection_reason : VARCHAR(500)
+    input_tokens : INTEGER
+    output_tokens : INTEGER
+    cost_usd : DOUBLE PRECISION
+    latency_ms : BIGINT
+    error_type : VARCHAR(50)
+    error_message : TEXT
+    * created_at : TIMESTAMP [DEFAULT NOW()]
+    --
+    idx: decision_id
+    idx: event_id
+    idx: created_at
+}
+
+entity "decision_explanations" as expl {
+    * id : BIGSERIAL <<PK>>
+    --
+    * decision_id : VARCHAR(255)
+    policy_version : VARCHAR(50)
+    policy_family : VARCHAR(50)
+    classification : VARCHAR(100)
+    outcome : VARCHAR(50)
+    * decision_reason : TEXT
+    decision_context_summary : TEXT
+    * content_hash : VARCHAR(64)
+    quality_score : DOUBLE PRECISION [DEFAULT 0.5]
+    curated_by : VARCHAR(50) [DEFAULT 'system']
+    * created_at : TIMESTAMPTZ [DEFAULT NOW()]
+    archived_at : TIMESTAMPTZ
+    --
+    unique: content_hash WHERE archived_at IS NULL
+    idx: classification
+    idx: quality_score
+    idx: created_at
+    idx: (policy_family, policy_version)
+}
+
+entity "decision_embeddings" as emb {
+    * id : BIGSERIAL <<PK>>
+    --
+    * decision_explanation_id : BIGINT <<FK>>
+    * embedding : vector(768)
+    * embedding_model : VARCHAR(100)
+    * created_at : TIMESTAMPTZ [DEFAULT NOW()]
+    --
+    idx: decision_explanation_id
+    idx: embedding_model
+    hnsw: embedding vector_cosine_ops (m=16, ef_construction=64)
+}
+
+entity "embedding_cache" as cache {
+    * id : BIGSERIAL <<PK>>
+    --
+    * content_hash : VARCHAR(64)
+    * embedding_vector : float8[]
+    * embedding_model : VARCHAR(100)
+    * dimension : INTEGER
+    * created_at : TIMESTAMPTZ [DEFAULT NOW()]
+    * last_accessed_at : TIMESTAMPTZ [DEFAULT NOW()]
+    access_count : INTEGER [DEFAULT 1]
+    --
+    unique: (content_hash, embedding_model)
+    idx: last_accessed_at (for LRU eviction)
+}
+
+pe ||--o{ dec : "event_id"
+expl ||--o{ emb : "decision_explanation_id"
+
+note bottom of outbox
+  Transactional outbox pattern:
+  INSERT in same @Transactional
+  as decision processing.
+  Async polling publishes to Kafka.
+end note
+
+note bottom of emb
+  pgvector extension required.
+  HNSW index (V10 migration)
+  replaces original IVFFlat.
+end note
+
+note bottom of cache
+  Scheduled LRU eviction
+  (V9 migration adds index
+  on last_accessed_at)
+end note
+@enduml

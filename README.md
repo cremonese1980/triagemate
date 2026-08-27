@@ -1,131 +1,139 @@
-# Triagemate v1.0 (Control Plane Refactor)
+# TriageMate — event-driven triage of incoming messages, deterministic first, AI as advisor
 
-Triagemate is an event-driven decision system: ingest receives HTTP input, triage produces deterministic decisions, and outcomes are emitted as versioned events.
+[![CI](https://github.com/cremonese1980/triagemate/actions/workflows/ci.yml/badge.svg)](https://github.com/cremonese1980/triagemate/actions/workflows/ci.yml)
+Java 21 · Spring Boot 3 · Spring AI · Kafka · PostgreSQL + pgvector · Testcontainers
 
-## System purpose
-- Accept external operational messages through HTTP.
-- Convert requests into auditable events.
-- Run a deterministic decision pipeline before any AI augmentation.
-- Emit replayable decision events for downstream consumers.
+TriageMate takes any inbound stream of messages (support tickets, alerts, requests — the domain
+is deliberately open), turns each message into an auditable event, decides what to do with it
+through a **deterministic, versioned policy**, and lets an LLM **advise but never decide**.
+Every decision is persisted with its policy version and input snapshot, audited, embedded into a
+**decision memory** (pgvector) so future cases can be reasoned against precedent, and can be
+**replayed** under the current policy.
 
-## Architecture overview
+The pattern in one line: **the model proposes, deterministic code disposes.**
+
+## Architecture
 
 ```text
-┌───────────────┐      HTTP POST       ┌───────────────────┐
-│ External App  ├─────────────────────►│ triagemate-ingest │
-└───────────────┘                      └─────────┬─────────┘
-                                                 │ Kafka publish: input-received.v1
-                                                 ▼
-                                          ┌──────────────┐
-                                          │    Kafka     │
-                                          └──────┬───────┘
-                                                 │ Kafka consume
-                                                 ▼
-                                         ┌───────────────────┐
-                                         │ triagemate-triage │
-                                         │ deterministic rule│
-                                         └─────────┬─────────┘
-                                                   │ Kafka publish: decision-made.v1
-                                                   ▼
-                                            ┌──────────────┐
-                                            │    Kafka     │
-                                            └──────────────┘
+┌───────────────┐   HTTP POST /api/ingest/messages   ┌───────────────────┐
+│ External App  ├───────────────────────────────────►│ triagemate-ingest │  :8081
+└───────────────┘                                    └─────────┬─────────┘
+                                                               │ Kafka: triagemate.ingest.input-received.v1
+                                                               ▼
+                                                        ┌──────────────┐
+                                                        │    Kafka     │
+                                                        └──────┬───────┘
+                                                               │ consume (manual ack, one DB tx)
+                                                               ▼
+   ┌───────────────────────────────────────────────────────────────────────────────┐
+   │ triagemate-triage                                                       :8082 │
+   │                                                                               │
+   │  idempotency claim ──► deterministic policy ──► AI advisor (optional) ──►     │
+   │  (processed_events)    (versioned)              validated, budgeted,          │
+   │                                                 audited, fallback             │
+   │        │                                                                      │
+   │        ├──► decisions (policy_version + input snapshot)  ──► replay endpoint  │
+   │        ├──► decision memory: explanation ──► embedding ──► pgvector (HNSW)    │
+   │        └──► outbox_events ──► OutboxPublisher ──► Kafka: decision-made.v1     │
+   └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-🧠 Durable Idempotency (Phase 9.2)
+## What is in the box
 
-## Durable Idempotency (Phase 9.2)
+**Deterministic before AI** ([ADR-003](docs/adr/ADR-003-deterministic-before-ai.md)). The
+policy layer decides first; the AI layer can only *advise* within the outcomes the policy allows.
+Policies are versioned (`triagemate.policy.version`) and the version is stamped on every decision.
 
-TriageMate implements **database-backed idempotency** to guarantee
-duplicate-safe and restart-safe processing.
+**AI advisory layer** (`control/ai`, opt-in via `triagemate.ai.enabled`). Spring AI adapters —
+Anthropic in production, Ollama locally — behind a single `AiDecisionAdvisor` port. The model's
+answer is bound to a structured JSON contract (classification + confidence) and **parsed and
+validated, never trusted**; prompts are sanitised against injection; every call is metered with a
+per-inference cost tracker and a **budget-exceeded deterministic fallback**; every interaction
+(success, timeout, parse failure, fallback) is written to `ai_decision_audit`.
 
-### Strategy
+**Decision memory / RAG** (`control/rag`, opt-in via `triagemate.rag.enabled`). Each decision
+produces a curated explanation, which is embedded (`nomic-embed-text`, 768 dims, cached by
+content hash) and stored in pgvector with an HNSW index (V8/V10). New cases retrieve the most
+similar past decisions by cosine similarity, so the advisor reasons over the system's own
+precedent instead of in a vacuum. Retrieval depth is configurable (`triagemate.rag.retrieval.top-k`). Reindexing and cache
+eviction are administrative operations (`/internal/rag/reindex`, enabled only with
+`triagemate.rag.admin.enabled=true`).
 
-- Table: `processed_events`
-- Unique constraint on `event_id`
-- Atomic insert-first pattern:
-```sql
-INSERT INTO processed_events (event_id, processed_at)
-VALUES (?, ?)
-ON CONFLICT (event_id) DO NOTHING
-RETURNING 1;
-```
+**Durable idempotency** ([ADR-005](docs/adr/ADR-005-durable-idempotency-via-relational-db.md)).
+Claim-first, database-backed: `INSERT … ON CONFLICT DO NOTHING RETURNING 1` on
+`processed_events`, so duplicates and restarts are safe across concurrent consumers with no
+in-memory state.
 
-### Processing Order (claim-first)
+**Transactional outbox** ([ADR-006](docs/adr/ADR-006-transactional-outbox-pattern.md)). The
+business transaction writes `processed_events` + `decisions` + `outbox_events` atomically; an
+async publisher drains PENDING rows (`FOR UPDATE SKIP LOCKED`, exponential backoff, graceful
+shutdown drain). No `kafkaTemplate.send()` inside business transactions — no dual-write window.
 
-1. Validate message
-2. Attempt atomic claim (tryMarkProcessed)
-3. If already claimed → short-circuit
-4. Execute decision logic
-5. Publish decision event
+**Replay** (`/internal/replay/{decisionId}`, `/internal/replay/by-event/{eventId}`,
+`/internal/replay/batch`, dev-only). Re-runs a persisted decision from its input snapshot under
+the current policy and reports whether the outcome changed — the audit answer to "what would we
+decide today?".
 
-### Guarantees
-
-* Duplicate-safe across restarts
-* Race-safe across concurrent consumers
-* No in-memory state
-* PostgreSQL enforces uniqueness
-
-### Transactional Outbox (Phase 10)
-
-Decision events are published via the **Transactional Outbox pattern**,
-eliminating the dual-write crash window:
-
-1. Business transaction atomically writes `processed_events` + `outbox_events`
-2. Async `OutboxPublisher` polls PENDING rows and publishes to Kafka
-3. `FOR UPDATE SKIP LOCKED` ensures multi-instance safety
-4. Exponential backoff retry on publish failure (configurable max attempts)
-5. No direct `kafkaTemplate.send()` inside business transactions
-
-This guarantees no event loss on crash: PENDING rows survive restarts
-and are published when the publisher resumes.
+**Observability.** Structured JSON logs with request/event correlation (MDC propagated across
+async executors), Micrometer metrics for AI calls/cost/fallbacks, health indicators for the AI
+provider, Kafka and the outbox backlog; a startup guard verifies the configured embedding model.
 
 ## Event flow
-1. Client calls `POST /api/ingest/messages`.
-2. Ingest emits `triagemate.ingest.input-received.v1` with `EventEnvelope`.
-3. Triage consumes event, builds `DecisionContext`, runs `DecisionService`.
-4. Triage emits `triagemate.triage.decision-made.v1`.
-5. Consumer acknowledges manually only after routing succeeds.
 
-## Module responsibilities
-- `triagemate-contracts`: event envelope + versioned payload contracts.
-- `triagemate-ingest`: HTTP API, validation, envelope creation, Kafka publish.
-- `triagemate-triage`: orchestration, deterministic decision engine, outcome routing.
+1. `POST /api/ingest/messages` → validation → `EventEnvelope<InputReceivedV1>` → Kafka.
+2. Triage consumer claims the event id (idempotency), builds the `DecisionContext`, runs the
+   deterministic `DecisionService`; if AI is enabled, `AiAdvisedDecisionService` decorates it.
+3. The router persists the decision, curates the explanation (RAG write path), and enqueues
+   `decision-made.v1` in the outbox — all in the same transaction.
+4. Offsets are committed per record only after the transaction commits; failures go to
+   `<topic>.dlt` after bounded retries.
+5. The outbox publisher emits `triagemate.triage.decision-made.v1` for downstream consumers.
 
-## Versioning strategy
-- Contract evolution is append-only.
-- Breaking payload changes require event version/type bump.
-- Envelope is stable and versioned (`eventVersion`) to preserve replayability.
+Contracts are append-only; breaking payload changes bump the event version
+([ADR-002](docs/adr/ADR-002-versioned-event-envelope.md)).
 
-## Local setup (5 minutes)
-1. `cp .env.example .env`
-2. `docker compose up --build`
-3. Ingest endpoint: `http://localhost:8081/api/ingest/messages`
-4. Triage actuator health: `http://localhost:8082/actuator/health`
+## Modules
 
-## Run locally without Docker
-- `./mvnw clean test`
-- `./mvnw -pl triagemate-ingest spring-boot:run`
-- `./mvnw -pl triagemate-triage spring-boot:run`
+| Module | Responsibility |
+|---|---|
+| `triagemate-contracts` | Versioned `EventEnvelope` + v1 payloads (framework-free) |
+| `triagemate-ingest` | HTTP API, validation, envelope creation, Kafka publish — no business logic, no DB |
+| `triagemate-triage` | Consumer, idempotency, policy engine, AI advisory, decision memory, persistence, outbox, replay, metrics |
+| `triagemate-test-support` | Testcontainers bases (PostgreSQL `pgvector/pgvector:pg16`, Kafka), log capture |
+
+## Try it in five minutes
+
+```bash
+cp .env.example .env
+docker compose up -d zookeeper kafka postgres        # infra
+./mvnw -q -DskipTests install
+./mvnw -pl triagemate-triage spring-boot:run -Dspring-boot.run.profiles=dev   # terminal A, :8082
+./mvnw -pl triagemate-ingest spring-boot:run -Dspring-boot.run.profiles=dev   # terminal B, :8081
+
+curl -s -X POST http://localhost:8081/api/ingest/messages \
+  -H 'Content-Type: application/json' \
+  -d '{"channel":"ticket","content":"the sensor is broken and not working, device error keeps repeating"}'
+```
+
+Then look at `decisions` and `ai_decision_audit` in Postgres, or replay the decision. The full
+walkthrough — including local Ollama models for the AI and embedding layers, the audit trail and
+the RAG write path — is in [DEMO.md](DEMO.md). The `dev` profile turns AI and RAG **on** (Ollama expected); to run the same quick start
+deterministic-only without Ollama, export `AI_ENABLED=false RAG_ENABLED=false` before
+starting triage (they are the defaults of the base profile, not of `dev`).
 
 ## Tests
-- Full suite: `./mvnw test`
-- Triage only: `./mvnw -pl triagemate-triage test`
-- Ingest only: `./mvnw -pl triagemate-ingest test`
 
-## Design principles
-- SOLID boundaries, framework-free domain model.
-- Event-driven orchestration.
-- Deterministic-before-AI pipeline.
-- Manual commit and explicit retry behavior.
-- Structured JSON logs with correlation fields.
+```bash
+./mvnw -B test                       # unit tests
+./mvnw -B verify                     # unit + Failsafe integration tests (Testcontainers, Docker required)
+```
 
-## Documentation map
-- Architecture details: `docs/architecture.md`
-- ADRs: `docs/adr/`
-- Logging rules: `docs/logging.md`
+CI runs `verify` per module (unit + integration tests) on every push and pull request (GitHub Actions + Qodana).
 
-## Short roadmap
-- Persistent idempotency store (Redis/Postgres) replacing in-memory guard.
-- Decision policy packs by domain.
-- AI augmentation layer behind deterministic gate.
+## Documentation
+
+- Architecture: [`docs/architecture.md`](docs/architecture.md)
+- Decisions: [`docs/adr/`](docs/adr/) (Kafka over REST, versioned envelope, deterministic before AI, manual commit, durable idempotency, transactional outbox)
+- Delivery process and roadmap: [`docs/coding-process/`](docs/coding-process/) · [`docs/coding-process/ms-roadmap.md`](docs/coding-process/ms-roadmap.md)
+- Logging rules: [`docs/logging.md`](docs/logging.md) · Contracts: [`docs/contracts.md`](docs/contracts.md)
+- Demo walkthrough: [`DEMO.md`](DEMO.md)

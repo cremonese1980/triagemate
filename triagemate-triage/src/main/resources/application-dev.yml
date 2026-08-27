@@ -12,10 +12,21 @@ spring:
 triagemate:
 
   policy:
-    version: "2.1.0"
+    version: "1.0.0"
+
+  rag:
+    enabled: ${RAG_ENABLED:true}
+    auto-embed:
+      enabled: ${RAG_AUTO_EMBED_ENABLED:true}
+    admin:
+      enabled: ${RAG_ADMIN_ENABLED:true}
+    embedding-model: ${RAG_EMBEDDING_MODEL:nomic-embed-text}
+    embedding-dimension: ${RAG_EMBEDDING_DIMENSION:768}
+    max-context-summary-length: 500
+    default-quality-score: 0.5
 
   ai:
-    enabled: ${AI_ENABLED:false}
+    enabled: ${AI_ENABLED:true}
     provider: ${AI_PROVIDER:ollama}
     model: ${AI_MODEL:llama3}
     model-version: ${AI_MODEL_VERSION:latest}
@@ -33,12 +44,13 @@ triagemate:
 logging:
   level:
     org.springframework.boot.autoconfigure.jdbc: DEBUG
+    com.triagemate: DEBUG
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,env,prometheus,metrics
+        include: health,info,env,prometheus,metrics,beans
   endpoint:
     env:
       show-values: always

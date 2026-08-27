@@ -1,0 +1,109 @@
+@startuml decision-pipeline
+!theme plain
+title TriageMate V1 — Decision Pipeline (Main Flow)
+
+participant "Client" as client
+participant "IngestController\n:8081" as ingest
+participant "KafkaPublisher" as kpub
+queue "input-received-v1" as kafka_in
+participant "InputReceivedConsumer" as consumer
+participant "IdempotencyGuard" as guard
+participant "InputReceivedProcessor" as processor
+participant "DecisionContextFactory" as factory
+participant "DecisionService" as ds
+participant "DefaultDecisionService" as dds
+participant "DecisionRouter" as router
+participant "DecisionPersistenceService" as persist
+participant "ExplanationCurationService" as curate
+participant "OutboxPublisher" as outbox_pub
+database "PostgreSQL" as db
+queue "decision-made-v1" as kafka_out
+
+== Ingest Phase ==
+
+client -> ingest : POST /api/ingest/messages\n{ channel, content, receivedAt }
+activate ingest
+ingest -> ingest : extract/generate X-Request-Id\nset MDC(requestId)
+ingest -> kpub : publishMessageIngested(requestId, payload)
+activate kpub
+kpub -> kpub : create InputReceivedV1\nwrap in EventEnvelope
+kpub -> kafka_in : send(topic, inputId, envelope)
+kpub --> ingest : PublishResult(eventId, inputId)
+deactivate kpub
+ingest --> client : 202 Accepted\n{ messageId, eventId, requestId }
+deactivate ingest
+
+== Triage Phase (@Transactional) ==
+
+kafka_in -> consumer : ConsumerRecord<String, EventEnvelope>
+activate consumer #LightBlue
+
+consumer -> consumer : validate envelope\nrestore MDC (requestId, correlationId, eventId)
+
+consumer -> guard : tryMarkProcessed(eventId)
+activate guard
+guard -> db : INSERT INTO processed_events\nON CONFLICT DO NOTHING
+alt duplicate event
+    guard --> consumer : false (duplicate)
+    consumer -> consumer : log.info("Duplicate event, skipping")
+    consumer --> kafka_in : ack offset
+else new event
+    guard --> consumer : true (claimed)
+    deactivate guard
+
+    consumer -> processor : process(envelope)
+    activate processor
+    processor -> factory : fromEnvelope(envelope)
+    factory --> processor : DecisionContext<InputReceivedV1>
+
+    processor -> ds : decide(context)
+    activate ds
+    note right of ds
+      If AI enabled:
+      AiAdvisedDecisionService (decorator)
+      calls delegate first, then AI advisory.
+      See ai-advisory-flow.puml
+    end note
+    ds -> dds : decide(context)
+    activate dds
+    dds -> dds : evaluate Policy chain
+    dds -> dds : check CostGuard
+    dds --> ds : DecisionResult\n(outcome, reason, reasonCode,\npolicyVersion, attributes)
+    deactivate dds
+    deactivate ds
+
+    processor --> consumer : DecisionExecution(result, context)
+    deactivate processor
+
+    consumer -> router : route(result, context)
+    activate router
+
+    router -> persist : persist(result, context)
+    persist -> db : INSERT INTO decisions
+
+    router -> curate : curateFromDecision(result, context)
+    note right of curate
+      Filters: only ACCEPT/REJECT,
+      skip generic reasons,
+      compute content_hash,
+      truncate context to 500 chars
+    end note
+    curate -> db : INSERT INTO decision_explanations\nON CONFLICT DO NOTHING
+
+    router -> router : create DecisionMadeV1\nwrap in EventEnvelope
+    router -> db : INSERT INTO outbox_events\n(status=PENDING, payload=JSON)
+    deactivate router
+
+    consumer --> kafka_in : ack offset
+end
+deactivate consumer
+
+== Outbox Publishing (async, outside transaction) ==
+
+outbox_pub -> db : SELECT FROM outbox_events\nWHERE status='PENDING'\nFOR UPDATE SKIP LOCKED
+activate outbox_pub
+outbox_pub -> kafka_out : kafkaTemplate.send(topic, key, payload)
+outbox_pub -> db : UPDATE status='PUBLISHED'
+deactivate outbox_pub
+
+@enduml

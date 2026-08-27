@@ -8,9 +8,11 @@ import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 /**
@@ -32,6 +34,7 @@ public class LogCaptureExtension implements BeforeEachCallback, AfterEachCallbac
     public void beforeEach(ExtensionContext context) {
         rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         listAppender = new ListAppender<>();
+        listAppender.list = new CopyOnWriteArrayList<>();
         listAppender.start();
         rootLogger.addAppender(listAppender);
     }
@@ -45,10 +48,10 @@ public class LogCaptureExtension implements BeforeEachCallback, AfterEachCallbac
     }
 
     /**
-     * @return all captured log events
+     * @return snapshot of all captured log events (thread-safe)
      */
     public List<ILoggingEvent> getEvents() {
-        return listAppender.list;
+        return new ArrayList<>(listAppender.list);
     }
 
     /**

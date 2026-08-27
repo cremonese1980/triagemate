@@ -1,5 +1,10 @@
 package com.triagemate.triage.control.ai;
 
+import com.triagemate.triage.control.ai.audit.AiAuditService;
+import com.triagemate.triage.control.ai.audit.JdbcAiAuditRepository;
+import com.triagemate.triage.control.ai.audit.AiAuditRecord;
+import com.triagemate.triage.control.ai.audit.AiAuditRepository;
+
 import com.triagemate.testsupport.JdbcIntegrationTestBase;
 import com.triagemate.triage.control.decision.DecisionContext;
 import com.triagemate.triage.control.decision.DecisionOutcome;
@@ -16,7 +21,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@Import({JdbcAiAuditRepository.class, AiAuditService.class})
+@Import({JdbcAiAuditRepository.class, AiAuditService.class, TestMeterRegistryConfig.class})
 class AiAuditServiceIT extends JdbcIntegrationTestBase {
 
     @Autowired

@@ -1,0 +1,149 @@
+@startuml ai-advisory-flow
+!theme plain
+title TriageMate V1 — AI Advisory Flow with Resilience
+
+participant "AiAdvisedDecisionService" as advised
+participant "DefaultDecisionService\n(delegate)" as delegate
+participant "AiCostTracker" as cost
+participant "AiAdvisoryExecutor" as executor
+participant "CircuitBreaker" as cb
+participant "Retry" as retry
+participant "SpringAiDecisionAdvisor" as advisor
+participant "PromptSanitizer" as sanitizer
+participant "PromptTemplateService" as template
+participant "DecisionMemoryService\n(RAG)" as memory
+participant "ChatClient\n(Ollama)" as ollama
+participant "AiResponseParser" as parser
+participant "AiAdviceValidator" as validator
+participant "AiAuditService" as audit
+participant "AiMetrics" as metrics
+
+advised -> delegate : decide(context)
+activate delegate
+delegate --> advised : deterministicResult\n(ACCEPT/REJECT + reason)
+deactivate delegate
+
+== Budget Check ==
+
+advised -> cost : checkAndReserveBudget(estimatedCostUsd)
+alt budget exceeded
+    cost --> advised : BudgetExceededException
+    advised -> metrics : recordFallback("budget_exceeded")
+    advised -> audit : recordError(event, "BUDGET_EXCEEDED")
+    advised --> advised : return deterministicResult\n(unchanged, AI skipped)
+end
+
+== AI Advisory (with resilience wrapping) ==
+
+advised -> executor : execute(context, deterministicResult, timeout=5s)
+activate executor
+
+executor -> executor : submit to aiExecutor\n(dedicated thread pool)
+alt executor queue full
+    executor --> advised : RejectedExecutionException
+    advised -> metrics : recordFallback("rejected")
+    advised --> advised : return deterministicResult
+end
+
+executor -> cb : decorate(supplier)
+alt circuit OPEN
+    cb --> executor : CallNotPermittedException
+    executor --> advised : fallback
+    advised -> metrics : recordFallback("circuit_breaker")
+    advised --> advised : return deterministicResult
+end
+
+cb -> retry : decorate(supplier)
+retry -> advisor : advise(context, deterministicResult)
+activate advisor
+
+== Prompt Construction ==
+
+advisor -> sanitizer : sanitize(payload.toString())
+sanitizer -> sanitizer : NFKC normalize\nstrip invisible chars\nmask PII (email, phone, card)\nblock injection patterns
+sanitizer --> advisor : sanitizedPayload
+
+advisor -> advisor : resolveDeterministicClassification()\nreasonCode > reason > outcome
+
+advisor -> memory : findSimilarDecisions(query, topK=3, filters)
+activate memory
+note right of memory
+  See rag-pipeline.puml
+  for full RAG flow
+end note
+memory --> advisor : List<DecisionExplanationContext>
+deactivate memory
+
+advisor -> advisor : HistoricalContextFormatter.format()\n"SIMILAR HISTORICAL DECISIONS:" section
+
+advisor -> template : render(variables)
+note right of template
+  variables: classification,
+  outcome, reason, eventType,
+  payloadSummary, classificationRule,
+  historicalContext
+end note
+template --> advisor : renderedPrompt
+
+== AI Provider Call ==
+
+advisor -> ollama : chatClient.prompt()\n.user(renderedPrompt)\n.call().chatResponse()
+alt timeout (>5s)
+    ollama --> executor : TimeoutException
+    executor --> advised : fallback
+    advised -> metrics : recordFallback("timeout")
+    advised --> advised : return deterministicResult
+else provider error (5xx / 429)
+    ollama --> advisor : HttpStatusCodeException
+    advisor -> advisor : classifyException()\n→ TransientAiException
+    advisor --> retry : transient error → RETRY
+    retry -> advisor : retry attempt (up to N)
+else provider error (4xx)
+    ollama --> advisor : HttpStatusCodeException
+    advisor -> advisor : classifyException()\n→ PermanentAiException
+    advisor --> cb : permanent error → no retry
+end
+
+ollama --> advisor : ChatResponse\n(rawText + usage metadata)
+advisor -> advisor : extract inputTokens, outputTokens\nestimate costUsd
+
+== Response Parsing ==
+
+advisor -> parser : parse(rawResponse, allowedClassifications)
+parser --> advisor : AiClassificationResponse\n(classification, confidence, reasoning, recommendsOverride)
+
+advisor --> executor : AiDecisionAdvice\n(classification, confidence, reasoning,\nprovider, model, tokens, cost, latency)
+deactivate advisor
+executor --> advised : AiDecisionAdvice
+deactivate executor
+
+== Validation & Audit ==
+
+advised -> validator : validate(deterministicResult, advice)
+activate validator
+alt confidence < 0.70 (min-for-suggestion)
+    validator --> advised : REJECTED\n("confidence below threshold")
+else confidence >= 0.70 AND < 0.85
+    validator --> advised : ADVISORY\n(suggestion noted, no override)
+else confidence >= 0.85 AND classification in allowlist
+    validator --> advised : ACCEPTED\n(override permitted)
+else classification NOT in allowlist
+    validator --> advised : REJECTED\n("classification not in allowlist")
+end
+deactivate validator
+
+advised -> audit : record(eventId, decisionId, advice,\nvalidationStatus, rejectionReason)
+audit -> audit : INSERT INTO ai_decision_audit
+
+advised -> metrics : recordCall(status, latency)
+advised -> cost : recordActualCost(costUsd)
+
+advised -> advised : assembleResult(\ndeterministicResult, validatedAdvice)
+note right of advised
+  If ACCEPTED: override classification
+  If ADVISORY: attach as metadata
+  If REJECTED: use deterministic result
+  Always: set aiAdvicePresent=true
+end note
+
+@enduml
